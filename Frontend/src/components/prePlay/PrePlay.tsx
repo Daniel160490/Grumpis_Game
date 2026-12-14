@@ -1,140 +1,89 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../services/api'; 
-import grumpisRaw from '../../data/grumpis.json';
-import { type Grumpi } from '../../types/grumpi';
+import { api, type CollectionGrumpi } from '../../services/api';
+import { getSession } from '../../services/session';
+import GrumpiImage from '../play/GrumpiImage';
 
-const grumpisData = grumpisRaw as Grumpi[];
-
-const PrePlay: React.FC = () => {
+export default function PrePlay() {
   const navigate = useNavigate();
-  const [myTeam, setMyTeam] = useState<Grumpi[]>([]);
-  const [leaderIdx, setLeaderIdx] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  
-  const username = localStorage.getItem('grumpi_user');
+  const studentId = getSession()?.studentId;
+  const [cards, setCards] = useState<CollectionGrumpi[] | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const startingRef = useRef(false);
 
   useEffect(() => {
-    const fetchTeam = async () => {
-      if (!username) { navigate('/login'); return; }
-      try {
-        const data = await api.getUserCollection(username);
-        const unlockedIds = data.unlocked_grumpis.map(Number);
-        
-        const team = grumpisData.filter(g => unlockedIds.includes(Number(g.id)));
-        // Asegurar que solo tomamos 3, o los que haya si son menos
-        setMyTeam(team.slice(0, 3));
-      } catch (error) {
-        console.error("Error cargando equipo:", error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchTeam();
-  }, [username, navigate]);
+    if (!studentId) return;
+    let active = true;
+    api.getUserCollection(String(studentId))
+      .then(profile => {
+        if (active) {
+          setCards(profile.grumpis);
+          setError('');
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : 'No se pudo cargar la colección.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [studentId, attempt]);
 
-  const handleStartBattle = () => {
-    if (myTeam.length === 0) return;
-    const finalTeam = [...myTeam];
-    const [selectedLeader] = finalTeam.splice(leaderIdx, 1);
-    finalTeam.unshift(selectedLeader);
-    localStorage.setItem('current_battle_team', JSON.stringify(finalTeam));
-    navigate('/play');
-  };
+  function toggle(id: number) {
+    setSelected(current => current.includes(id) ? current.filter(item => item !== id) : current.length < 3 ? [...current, id] : current);
+  }
 
-  if (isLoading) return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center text-orange-500 font-black uppercase italic animate-pulse">
-      Preparando Arena...
-    </div>
-  );
+  async function start() {
+    if (!studentId || selected.length !== 3 || startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    setError('');
+    try {
+      const battle = await api.startBattle(studentId, selected);
+      navigate(`/play/${encodeURIComponent(battle.battle_id)}`, { replace: true });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo iniciar el combate.');
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }
 
-  return (
-    <div className="min-h-screen bg-slate-950 p-6 flex flex-col items-center justify-center font-sans text-white relative overflow-hidden select-none">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_#1e293b_0%,_#020617_70%)] opacity-40" />
-
-      {/* CABECERA TÁCTICA */}
-      <div className="relative z-10 text-center mb-10">
-        <h1 className="text-4xl font-black italic uppercase text-orange-500 tracking-tighter drop-shadow-lg">Preparar Combate</h1>
-        <p className="text-[10px] text-slate-500 font-bold uppercase tracking-[0.3em] mt-2 italic">Selecciona a tu Grumpi Líder</p>
-      </div>
-
-      {/* --- GRID DE SELECCIÓN DE EQUIPO (SOLUCIÓN DE CENTRADO) --- */}
-      <div className="relative z-10 w-full max-w-5xl flex flex-col md:flex-row items-center justify-center gap-8 mb-12 px-4">
-        {myTeam.map((grumpi, index) => (
-          <button
-            key={grumpi.id}
-            onClick={() => {
-              setLeaderIdx(index);
-              if (window.navigator.vibrate) window.navigator.vibrate(20);
-            }}
-            // SOLUCIÓN: Usamos h-[400px] (o el alto que quieras) y aspect-[3/4]. 
-            // Eliminamos 'w-full' para que el ancho se calcule SOLO en base al alto y la proporción.
-            className={`relative group transition-all duration-500 rounded-[2.5rem] border-4 flex flex-col items-center overflow-hidden h-[380px] sm:h-[420px] md:h-[450px] aspect-[3/4]
-              ${leaderIdx === index 
-                ? 'border-orange-500 scale-105 shadow-[0_0_50px_rgba(234,88,12,0.4)] z-20' 
-                : 'border-slate-800 opacity-60 hover:opacity-100 hover:border-slate-600 z-10'
-              }`}
-          >
-            {/* Tag de Líder */}
-            {leaderIdx === index && (
-              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 bg-orange-600 text-white px-4 py-1 rounded-full text-[10px] font-black uppercase italic shadow-lg animate-bounce whitespace-nowrap">
-                ★ LÍDER ★
+  return <main className="min-h-screen bg-slate-950 px-5 py-10 text-white">
+    <div className="mx-auto max-w-5xl">
+      <button onClick={() => navigate('/')} className="mb-6 min-h-11 text-sm font-bold text-slate-300 hover:text-white">← Volver al menú</button>
+      <h1 className="text-4xl font-black italic uppercase tracking-tight text-orange-500">Preparar combate</h1>
+      {loading ? <p role="status" className="mt-8 text-slate-300">Cargando tu colección...</p> : !cards ? <>
+        <p role="alert" className="mt-6 text-red-300">{error || 'No se pudo cargar la colección.'}</p>
+        <button onClick={() => { setLoading(true); setError(''); setAttempt(value => value + 1); }} className="mt-6 rounded-xl bg-orange-600 px-6 py-3 font-bold">Reintentar</button>
+      </> : cards.length < 3 ? <div className="mt-8 rounded-3xl border-2 border-orange-900 bg-slate-900 p-6">
+        <p role="status" className="text-xl font-bold">Tienes {cards.length}/3 Grumpis necesarios para combatir</p>
+        <p className="mt-3 text-slate-300">Necesitas al menos tres Grumpis en tu colección para entrar en la arena.</p>
+        <button onClick={() => navigate('/')} className="mt-6 rounded-xl bg-orange-600 px-6 py-3 font-bold">Volver al menú</button>
+      </div> : <>
+        <p className="mt-3 text-slate-300">Elige 3 Grumpis. El primero será tu líder. Seleccionados: {selected.length}/3</p>
+        {error && <p role="alert" className="mt-4 rounded-xl bg-red-950 p-4 text-red-200">{error}</p>}
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {cards.map(card => {
+            const position = selected.indexOf(card.id);
+            return <button key={card.id} type="button" aria-pressed={position >= 0} onClick={() => toggle(card.id)}
+              className={`overflow-hidden rounded-2xl border-2 bg-slate-900 text-left ${position >= 0 ? 'border-orange-500' : 'border-slate-700'}`}>
+              <div className="h-40 bg-slate-800"><GrumpiImage src={card.img_general} name={card.nombre} /></div>
+              <div className="p-3">
+                <p className="font-black text-white">{card.nombre}</p>
+                <p className="text-sm text-orange-400">{card.tipo} · {card.clase}</p>
+                <p className="text-sm text-emerald-400">PS {card.ps}</p>
+                <p className="mt-2 text-xs text-slate-300">{position >= 0 ? `Seleccionado ${position + 1}${position === 0 ? ' · Líder' : ''}` : 'Seleccionar'}</p>
               </div>
-            )}
-
-            {/* Imagen del Grumpi (CORREGIDO EL DESPLAZAMIENTO) */}
-            <div className="w-full h-full bg-slate-900 relative">
-              <img 
-                src={grumpi.img_general} 
-                //object-cover y object-center aseguran que si la imagen es distinta, se corte y centre perfectamente
-                className="w-full h-full object-cover object-center transform transition-transform duration-700 group-hover:scale-110" 
-                alt={grumpi.nombre} 
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent z-10" />
-            </div>
-
-            {/* Info de la Carta */}
-            <div className="absolute inset-x-0 bottom-0 p-6 text-left z-20">
-              <p className="text-[10px] font-black text-orange-500 uppercase tracking-[0.2em] mb-1 italic">{grumpi.tipo}</p>
-              <h3 className="text-2xl font-black uppercase text-white leading-tight drop-shadow-md truncate">{grumpi.nombre}</h3>
-              <div className="mt-2 inline-block bg-slate-950/80 px-3 py-1 rounded-xl border border-emerald-500/30">
-                <span className="text-[10px] font-mono text-emerald-400 font-bold whitespace-nowrap">PS {grumpi.PS}</span>
-              </div>
-            </div>
-            
-            {/* Overlay de selección para no elegidos */}
-            {leaderIdx !== index && (
-              <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-[1px] z-30">
-                <span className="bg-white text-black px-5 py-2 rounded-full font-black text-[10px] uppercase tracking-widest shadow-xl">Desplegar</span>
-              </div>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* --- BOTÓN DE LANZAMIENTO (IGUAL) --- */}
-      <div className="relative z-10 w-full max-w-sm flex flex-col items-center gap-4 animate-in fade-in slide-in-from-bottom-4 duration-1000 delay-300">
-        <button 
-          onClick={handleStartBattle}
-          disabled={myTeam.length === 0}
-          className="w-full bg-orange-600 hover:bg-orange-500 py-5 rounded-[2rem] font-black text-xl italic uppercase tracking-tighter transition-all active:scale-95 shadow-2xl shadow-orange-900/40 flex items-center justify-center gap-4 text-white disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <span>¡AL CAMPO DE BATALLA!</span>
-          <span className="text-2xl animate-pulse">⚔️</span>
+            </button>;
+          })}
+        </div>
+        <button onClick={start} disabled={selected.length !== 3 || starting} className="mt-8 w-full rounded-2xl bg-orange-600 px-6 py-4 text-lg font-black disabled:opacity-50 sm:w-auto">
+          {starting ? 'Preparando arena...' : 'Entrar a la arena ⚔️'}
         </button>
-        
-        <button 
-          onClick={() => navigate('/')}
-          className="text-[10px] font-black text-slate-600 uppercase tracking-[0.3em] hover:text-white transition-colors"
-        >
-          Abortar Misión
-        </button>
-      </div>
-
-      <div className="absolute top-1/2 left-0 w-full h-px bg-orange-500/5 -rotate-12 pointer-events-none" />
-      <div className="absolute top-1/2 left-0 w-full h-px bg-orange-500/5 rotate-12 pointer-events-none" />
+      </>}
     </div>
-  );
-};
-
-export default PrePlay;
+  </main>;
+}

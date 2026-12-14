@@ -14,7 +14,8 @@
 ## 🚀 Características Principales
 
 - **Pasos:** El perfil muestra la actividad sincronizada; la apertura de sobres está temporalmente deshabilitada.
-- **Biblioteca y Grumpi compañero:** La identificación y selección de cartas están temporalmente deshabilitadas.
+- **Biblioteca y Grumpi compañero:** La biblioteca y la selección de compañero están temporalmente deshabilitadas.
+- **Combate:** Elige tres Grumpis de tu colección y juega por turnos contra el servidor. El resultado y la XP se guardan en el perfil.
 - **Progreso del entrenador:** El perfil muestra los pasos totales, la XP actual y la XP restante para el siguiente nivel. La información se actualiza al consultar el perfil.
 - **Clasificación global:** Pendiente de integración con los perfiles de GrumpiApp.
 - **Acceso:** Código de GrumpiApp y PIN de cuatro dígitos, almacenado como hash en el backend.
@@ -56,7 +57,7 @@ Para desplegar en Vercel, configura `Frontend` como raíz del proyecto y `VITE_A
 
 Se accede con el código de alumno, respetando mayúsculas y minúsculas, y un PIN de cuatro dígitos. En el primer acceso se confirma el PIN antes de guardarlo. La sesión contiene el identificador, nombre y token, y se almacena en `localStorage` hasta su caducidad o cierre de sesión; el código y el PIN no se almacenan. No se deben usar dispositivos compartidos sin cerrar sesión.
 
-El perfil y los pasos web utilizan el perfil autenticado de GrumpiApp. Los pasos web pendientes se guardan por alumno; los pasos antiguos sin identificar no se asignan automáticamente. La biblioteca, batallas y sobres están temporalmente deshabilitados: el backend devuelve IDs de GrumpiApp, pero no la correspondencia con las cartas locales. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
+El perfil y los pasos web utilizan el perfil autenticado de GrumpiApp. Los pasos web pendientes se guardan por alumno; los pasos antiguos sin identificar no se asignan automáticamente. El combate usa las cartas reales de GrumpiApp y los endpoints `/battle/` del backend; necesita al menos tres Grumpis y se puede recuperar recargando la página de la arena. La biblioteca y los sobres siguen temporalmente deshabilitados. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
 
 Con Node.js 24 se pueden ejecutar las pruebas de sesión desde `Frontend/` mediante `node --test tests\session.test.mjs`.
 

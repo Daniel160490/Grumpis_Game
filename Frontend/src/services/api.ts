@@ -2,6 +2,37 @@ import { clearSession, getSession } from './session';
 
 const API_URL = (import.meta.env.VITE_API_URL?.trim() || 'https://grumpis-game-backend.vercel.app').replace(/\/+$/, '');
 
+export interface CollectionGrumpi {
+    id: number;
+    nombre: string;
+    ps: number;
+    tipo: string;
+    clase: string;
+    img_general: string | null;
+}
+
+export interface BattleAttack {
+    nombre: string;
+    tipo: string;
+    damage: number;
+}
+
+export interface BattleGrumpi extends CollectionGrumpi {
+    hp: number;
+    ataques: BattleAttack[] | null;
+}
+
+export interface Battle {
+    battle_id: string;
+    version: number;
+    status: 'active' | 'win' | 'loss';
+    player: BattleGrumpi[];
+    opponent: BattleGrumpi[];
+    player_active: number;
+    opponent_active: number;
+    last_turn: { side: 'player' | 'opponent'; attack: string; damage: number }[];
+}
+
 export interface GameProfile {
     student_id: number;
     name: string;
@@ -13,6 +44,7 @@ export interface GameProfile {
     favorite_grumpi_id: number | null;
     last_pack_opened_at: string | null;
     unlocked_grumpis: number[];
+    grumpis: CollectionGrumpi[];
 }
 
 export interface AuthResponse extends GameProfile {
@@ -86,6 +118,13 @@ export const api = {
         method: 'POST', body: JSON.stringify({ code, pin }),
     }),
     getUserCollection: (studentId: string) => request<GameProfile>(`/user/collection/${encodeURIComponent(studentId)}`, {}, true),
+    startBattle: (studentId: number, grumpiIds: number[]) => request<Battle>('/battle/start', {
+        method: 'POST', body: JSON.stringify({ student_id: studentId, grumpi_ids: grumpiIds }),
+    }, true),
+    getBattle: (battleId: string) => request<Battle>(`/battle/${encodeURIComponent(battleId)}`, {}, true),
+    battleTurn: (battleId: string, version: number, attackIndex: number) => request<Battle>(`/battle/${encodeURIComponent(battleId)}/turn`, {
+        method: 'POST', body: JSON.stringify({ version, attack_index: attackIndex }),
+    }, true),
     getLeaderboard: () => request<LeaderboardEntry[]>('/leaderboard'),
     updateFavorite: (studentId: string, grumpi_id: number) => request<{ status: 'updated'; favorite_id: number }>('/user/favorite', {
         method: 'POST', body: JSON.stringify({ student_id: Number(studentId), grumpi_id }),

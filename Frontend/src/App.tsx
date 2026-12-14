@@ -7,6 +7,8 @@ import { pedometer } from './services/PodometerService';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useRef, useState } from 'react';
 import Instructions from './components/instructions/Instructions';
+import PrePlay from './components/prePlay/PrePlay';
+import Play from './components/play/Play';
 import backgroundMusic from './assets/audio/Grumpi.mp3';
 import { clearSession, getSession, SESSION_EVENT } from './services/session';
 
@@ -156,13 +158,14 @@ function App() {
 
       <Route path="/preplay" element={
         <ProtectedRoute>
-          <Unavailable />
+          <PrePlay />
         </ProtectedRoute>
       } />
 
-      <Route path="/play" element={
+      <Route path="/play" element={<Navigate to="/preplay" replace />} />
+      <Route path="/play/:battleId" element={
         <ProtectedRoute>
-          <Unavailable />
+          <Play />
         </ProtectedRoute>
       } />
 
