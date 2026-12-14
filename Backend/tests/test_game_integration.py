@@ -275,6 +275,23 @@ class GameIntegrationTests(unittest.TestCase):
         })
         self.assertEqual(response.headers.get("access-control-allow-origin"), "http://localhost:5173")
 
+    def test_vercel_preview_cors_rejects_unrelated_origins(self):
+        for origin, allowed in (
+            ("https://preview-123.vercel.app", True),
+            ("http://127.0.0.1:5173", True),
+            ("https://preview.vercel.app.evil.example", False),
+            ("https://evilvercel.app", False),
+            ("http://preview.vercel.app", False),
+        ):
+            with self.subTest(origin=origin):
+                response = self.client.options("/auth/check-code", headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "authorization,content-type",
+                })
+                self.assertEqual(response.status_code, 200 if allowed else 400)
+                self.assertEqual(response.headers.get("access-control-allow-origin"), origin if allowed else None)
+
     def test_startup_creates_only_game_tables(self):
         from main import startup_event
 

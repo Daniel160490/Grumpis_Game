@@ -1,3 +1,7 @@
 ﻿Backend/__pycache__
 Backend/models/__pycache__
 Backend/services/__pycache__
+.env
+.env.*
+!.env.example
+*.db

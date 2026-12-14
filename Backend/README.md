@@ -6,6 +6,12 @@
 
 Configura `GAME_AUTH_SECRET` con una clave aleatoria de al menos 32 bytes, idéntica en todas las instancias y persistente entre reinicios. No la guardes en el repositorio. Sin ella no se crean sesiones. Se reutiliza el PIN compartido de GrumpiApp y se limita a cinco intentos por alumno cada 15 minutos, incluso antes de crear su perfil de juego. El código de acceso debe tratarse como secreto: quien lo conozca puede configurar inicialmente el PIN compartido.
 
+## Despliegue en Render
+
+Configura un Web Service Python con raíz `Backend`, build `pip install -r requirements.txt` y start `uvicorn main:app --host 0.0.0.0 --port $PORT`. Define `DATABASE_URL` y `GAME_AUTH_SECRET` en las variables de entorno de Render; no uses SQLite local para persistencia en producción. La base compartida y los permisos para las tablas propias deben estar disponibles al arrancar.
+
+CORS permite `localhost:5173`, `127.0.0.1:5173` y cualquier subdominio HTTPS de `vercel.app`, incluidos proyectos de terceros. Como se permiten credenciales, limita estos orígenes a los de confianza antes de usar autenticación basada en cookies.
+
 ## Contrato de la API
 
 - `POST /auth/check-code`: `{ "code": "..." }` devuelve `{ "name": "...", "status": "setup_pin" | "require_pin" }`. La búsqueda elimina únicamente los espacios exteriores y distingue mayúsculas y minúsculas; se debe introducir el código completo. Si hay más de una coincidencia exacta, devuelve 409 sin seleccionar alumno. La misma búsqueda se aplica a la configuración y al inicio de sesión.
@@ -25,7 +31,7 @@ El daño básico es 10 si `ataques` está vacío o es nulo. Se admiten arrays JS
 
 La victoria concede 100 XP y la derrota 20 XP, con el umbral anterior de `nivel * 1000`. Estado y recompensa se confirman juntos; los turnos concurrentes con la misma versión no pueden duplicarla. Las sesiones duran ocho horas. Los pasos todavía proceden del cliente: el token protege la identidad, pero no verifica la autenticidad de esas mediciones.
 
-Los usuarios antiguos de `users` no se migran ni se vinculan automáticamente. `/login`, `/register` y `/leaderboard` continúan perteneciendo al sistema anterior; no crean sesiones del juego vinculadas a GrumpiApp. El arranque no crea la tabla antigua `users` en bases nuevas; estos endpoints necesitan que ya exista. En la base de Supabase inspeccionada no existe esa tabla y esos endpoints devuelven 503. Los cambios de contrato requieren adaptar el frontend por separado. La configuración CORS existente no se ha modificado.
+Los usuarios antiguos de `users` no se migran ni se vinculan automáticamente. `/login`, `/register` y `/leaderboard` continúan perteneciendo al sistema anterior; no crean sesiones del juego vinculadas a GrumpiApp. El arranque no crea la tabla antigua `users` en bases nuevas; estos endpoints necesitan que ya exista. En la base de Supabase inspeccionada no existe esa tabla y esos endpoints devuelven 503. Los cambios de contrato requieren adaptar el frontend por separado.
 
 El PIN creado desde el juego permite iniciar sesión en GrumpiApp, pero no se rellena `pin_encrypted`: el panel docente no podrá mostrar ese PIN hasta que se configure desde GrumpiApp. No se copia ni se expone la clave de cifrado de GrumpiApp. Los cambios de PIN compartido invalidan los tokens del juego.
 

@@ -50,6 +50,8 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 Reinicia Vite tras cambiar la variable; en una compilación queda incorporada al código generado. Para Android, `127.0.0.1` señala al propio dispositivo, no al ordenador. El backend debe permitir el origen del frontend en CORS.
 
+Para desplegar en Vercel, configura `Frontend` como raíz del proyecto y `VITE_API_URL` con la URL HTTPS del servicio Render, sin incluir secretos. Vercel ejecuta `npm run build`, publica `dist` y utiliza `vercel.json` para redirigir las rutas de la SPA a `index.html`. Configura la variable también en los entornos Preview que la necesiten y vuelve a desplegar tras modificarla. Sin la variable se conserva el backend anterior como alternativa.
+
 ### Acceso de GrumpiApp
 
 Se accede con el código de alumno, respetando mayúsculas y minúsculas, y un PIN de cuatro dígitos. En el primer acceso se confirma el PIN antes de guardarlo. La sesión contiene el identificador, nombre y token, y se almacena en `localStorage` hasta su caducidad o cierre de sesión; el código y el PIN no se almacenan. No se deben usar dispositivos compartidos sin cerrar sesión.
