@@ -3,6 +3,7 @@ import copy
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 import bcrypt
 from fastapi.testclient import TestClient
@@ -15,7 +16,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import Base, get_db
 from main import app
-from models.game_profile import GamePinThrottle, GameProfile
+from models.game_profile import GamePinThrottle, GameProfile, GameStepBudget
 from models.user import User
 
 
@@ -239,9 +240,11 @@ class GameIntegrationTests(unittest.TestCase):
             repeated = self.client.post("/user/add-grumpi", json={"student_id": 1}, headers=headers)
         self.assertEqual(repeated.status_code, 200)
         self.assertEqual(repeated.json()["unlocked_grumpis"], [42, 77])
-        self.assertEqual(self.client.patch("/user/update-steps", json={"student_id": 1, "steps": -1}, headers=headers).status_code, 422)
-        steps = self.client.patch("/user/update-steps", json={"student_id": 1, "steps": 500}, headers=headers)
-        self.assertEqual(steps.json(), {"status": "updated", "total_steps": 500, "xp": 5})
+        source = str(uuid4())
+        self.assertEqual(self.client.patch("/user/update-steps", json={"student_id": 1, "source_id": source, "total_steps": -1}, headers=headers).status_code, 422)
+        self.assertEqual(self.client.patch("/user/update-steps", json={"student_id": 1, "source_id": source, "total_steps": 0}, headers=headers).status_code, 200)
+        steps = self.client.patch("/user/update-steps", json={"student_id": 1, "source_id": source, "total_steps": 500}, headers=headers)
+        self.assertEqual((steps.json()["total_steps"], steps.json()["xp"]), (500, 5))
         self.assertEqual(self.client.post("/update-battle-stats/1?result=win", headers=headers).status_code, 410)
         profile = self.client.get("/user/collection/1", headers=headers).json()
         self.assertEqual((profile["battles_won"], profile["xp"], profile["favorite_grumpi_id"]), (0, 5, 42))
@@ -301,10 +304,43 @@ class GameIntegrationTests(unittest.TestCase):
             with patch("main.engine", engine):
                 startup_event()
             self.assertEqual(set(inspect(engine).get_table_names()), {
-                "students", "student_credentials", "grumpis", "student_grumpis", "game_profiles", "game_auth_attempts", "game_battles",
+                "students", "student_credentials", "grumpis", "student_grumpis", "game_profiles", "game_auth_attempts", "game_battles", "game_step_sources", "game_step_budgets",
             })
         finally:
             engine.dispose()
+
+    def test_step_sources_idempotency_rate_limit_and_account_isolation(self):
+        headers = {"Authorization": f"Bearer {self.setup_player().json()['access_token']}"}
+        other_headers = {"Authorization": f"Bearer {self.setup_player('code-b').json()['access_token']}"}
+        source, other = str(uuid4()), str(uuid4())
+        def send(sid, src, total, auth=headers):
+            return self.client.patch("/user/update-steps", json={"student_id": sid, "source_id": src, "total_steps": total}, headers=auth)
+
+        self.assertEqual(send(1, source, 1).status_code, 409)
+        self.assertEqual(send(1, source, 0).status_code, 200)
+        first = send(1, source, 499)
+        self.assertEqual((first.json()["total_steps"], first.json()["xp"]), (499, 4))
+        with self.sessions() as session:
+            budget = session.get(GameStepBudget, 1)
+            budget.available = 60
+            budget.updated_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+            session.commit()
+        self.assertEqual(send(1, source, 499).json()["total_steps"], 499)
+        self.assertEqual(send(1, source, 498).status_code, 409)
+        self.assertEqual(send(2, source, 0, other_headers).status_code, 403)
+        self.assertEqual(send(1, other, 0).status_code, 200)
+        self.assertEqual(send(1, other, 2).status_code, 429)
+        self.assertEqual(send(1, other, 1).json()["xp"], 5)
+        self.assertEqual(send(1, source, 500).status_code, 429)
+        with self.sessions() as session:
+            budget = session.get(GameStepBudget, 1)
+            budget.updated_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            session.commit()
+        resumed = send(1, source, 600)
+        self.assertEqual((resumed.json()["total_steps"], resumed.json()["xp"]), (601, 6))
+        self.assertTrue(resumed.json()["pack_ready"])
+        self.assertEqual(resumed.json()["xp_to_next_level"], 994)
+        self.assertEqual(send(2, other, 0, headers).status_code, 403)
 
     def test_battle_validation_and_recoverable_turns(self):
         from models.battle import GameBattle

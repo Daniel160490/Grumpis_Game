@@ -1,9 +1,13 @@
 import { useNavigate } from 'react-router-dom';
 import { clearSession, getSession } from '../../services/session';
+import { useState } from 'react';
+import { pedometer } from '../../services/pedometer';
 
 const Home = () => {
   const navigate = useNavigate();
   const session = getSession();
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
   const options = [
     { label: 'Jugar', path: '/preplay', icon: '⚔️' },
     { label: 'Biblioteca', path: '/library', icon: '📖' },
@@ -25,10 +29,22 @@ const Home = () => {
             <span>{option.label}</span><span>{option.icon}</span>
           </button>
         ))}
-        <button onClick={() => { clearSession(); navigate('/login', { replace: true }); }}
+        <button disabled={loggingOut} onClick={async () => {
+          setLoggingOut(true);
+          setLogoutError('');
+          try {
+            await pedometer.stop();
+            clearSession();
+            navigate('/login', { replace: true });
+          } catch (error) {
+            setLogoutError(error instanceof Error ? error.message : 'No se pudo detener el contador.');
+            setLoggingOut(false);
+          }
+        }}
           className="w-full py-5 px-8 rounded-2xl text-xl font-bold flex justify-between border-2 border-red-900/50 text-red-500 hover:border-red-500">
-          <span>Cerrar sesión</span><span>🚪</span>
+          <span>{loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span><span>🚪</span>
         </button>
+        {logoutError && <p role="alert" className="text-sm text-red-300">{logoutError}</p>}
       </div>
       <p className="mt-10 text-sm text-slate-400">Entrenador: {session?.name}</p>
     </main>

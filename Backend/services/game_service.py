@@ -5,7 +5,7 @@ from sqlalchemy import case, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models.game_profile import GameProfile
+from models.game_profile import GameProfile, GameStepBudget, GameStepSource
 from models.shared import grumpis, student_grumpis, students
 
 
@@ -102,23 +102,62 @@ def open_pack(db: Session, student_id: int) -> dict:
     return {**get_profile(db, student_id), "opened_grumpi_id": grumpi_id}
 
 
-def update_steps(db: Session, student_id: int, steps: int) -> dict:
-    xp_gain = steps // 100
-    result = db.execute(
-        update(GameProfile)
-        .where(
-            GameProfile.student_id == student_id,
-            GameProfile.total_steps <= 2147483647 - steps,
-            GameProfile.xp <= 2147483647 - xp_gain,
-        )
-        .values(total_steps=GameProfile.total_steps + steps, xp=GameProfile.xp + xp_gain)
-    )
-    if result.rowcount != 1:
-        db.rollback()
-        raise HTTPException(status_code=400, detail="El total de pasos o XP excede el límite")
-    db.commit()
+def update_steps(db: Session, student_id: int, source_id: str, total: int) -> dict:
+    # This write serializes all sources belonging to one profile, including on SQLite.
+    locked = db.execute(update(GameProfile).where(GameProfile.student_id == student_id).values(total_steps=GameProfile.total_steps))
+    if locked.rowcount != 1:
+        raise HTTPException(status_code=404, detail="Perfil de juego no encontrado")
     profile = db.get(GameProfile, student_id)
-    return {"status": "updated", "total_steps": profile.total_steps, "xp": profile.xp}
+    source = db.get(GameStepSource, source_id)
+    now = datetime.now(timezone.utc)
+    if source is None:
+        if total != 0:
+            raise HTTPException(status_code=409, detail="El contador debe registrarse antes de empezar")
+        source = GameStepSource(source_id=source_id, student_id=student_id, total=0)
+        db.add(source)
+    elif source.student_id != student_id:
+        raise HTTPException(status_code=403, detail="El contador pertenece a otro alumno")
+    if total < source.total:
+        raise HTTPException(status_code=409, detail="El contador de pasos ha retrocedido")
+    delta = total - source.total
+    budget = db.get(GameStepBudget, student_id)
+    if budget is None:
+        budget = GameStepBudget(student_id=student_id, available=500 * 60, updated_at=now)
+        db.add(budget)
+    updated = budget.updated_at
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    elapsed = max(0, int((now - updated).total_seconds()))
+    credit = budget.available + elapsed * 250
+    if delta * 60 > credit:
+        raise HTTPException(status_code=429, detail="Los pasos superan el límite permitido; inténtalo más tarde")
+    if profile.total_steps > 2147483647 - delta:
+        raise HTTPException(status_code=400, detail="El total de pasos excede el límite")
+    xp_gain = (profile.total_steps + delta) // 100 - profile.total_steps // 100
+    if profile.xp > 2147483647 - xp_gain:
+        raise HTTPException(status_code=400, detail="La XP excede el límite")
+    profile.total_steps += delta
+    profile.xp += xp_gain
+    while profile.xp >= profile.level * 1000:
+        profile.xp -= profile.level * 1000
+        profile.level += 1
+    source.total = total
+    if delta:
+        budget.available = min(2147483647, credit - delta * 60)
+        budget.updated_at = updated + timedelta(seconds=elapsed)
+    last_opened = profile.last_pack_opened_at
+    if last_opened is not None and last_opened.tzinfo is None:
+        last_opened = last_opened.replace(tzinfo=timezone.utc)
+    available_at = last_opened + timedelta(hours=24) if last_opened else None
+    result = {
+        "status": "updated", "total_steps": profile.total_steps, "xp": profile.xp, "level": profile.level,
+        "accepted_total": source.total, "pack_available_at": available_at,
+        "pack_ready": available_at is None or available_at <= now,
+        "pack_wait_seconds": max(0, int((available_at - now).total_seconds())) if available_at else 0,
+        "xp_to_next_level": max(0, profile.level * 1000 - profile.xp),
+    }
+    db.commit()
+    return result
 
 
 def apply_battle_reward(db: Session, student_id: int, result: str) -> None:

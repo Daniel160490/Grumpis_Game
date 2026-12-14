@@ -24,3 +24,19 @@ class GamePinThrottle(Base):
     student_id = Column(Integer, ForeignKey(students.c.id, ondelete="CASCADE"), primary_key=True)
     attempts = Column(Integer, nullable=False)
     window_started_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class GameStepSource(Base):
+    __tablename__ = "game_step_sources"
+
+    source_id = Column(String(36), primary_key=True)
+    student_id = Column(Integer, ForeignKey(students.c.id, ondelete="CASCADE"), nullable=False, index=True)
+    total = Column(Integer, nullable=False, default=0)
+
+
+class GameStepBudget(Base):
+    __tablename__ = "game_step_budgets"
+
+    student_id = Column(Integer, ForeignKey(students.c.id, ondelete="CASCADE"), primary_key=True)
+    available = Column(Integer, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)

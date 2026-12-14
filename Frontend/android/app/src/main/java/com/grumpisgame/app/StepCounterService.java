@@ -19,7 +19,11 @@ import androidx.core.app.NotificationCompat;
 
 public class StepCounterService extends Service implements SensorEventListener {
     static final String PREFERENCES = "step_counter";
-    static final String STEPS = "device_steps";
+    static final String STEPS = "source_steps_";
+    static final String SOURCE = "source_id";
+    static final String OWNER = "student_id";
+    static final String EXPIRES = "expires_at";
+    static final String UPDATE_ACTION = "com.grumpisgame.app.STEP_UPDATE";
     static final String ERROR = "error";
     static volatile boolean running = false;
     private static final String CHANNEL = "step_tracking";
@@ -65,7 +69,19 @@ public class StepCounterService extends Service implements SensorEventListener {
     public void onSensorChanged(SensorEvent event) {
         if (event.sensor.getType() != Sensor.TYPE_STEP_DETECTOR) return;
         android.content.SharedPreferences preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
-        preferences.edit().putLong(STEPS, preferences.getLong(STEPS, 0) + 1).apply();
+        if (System.currentTimeMillis() >= preferences.getLong(EXPIRES, 0)) {
+            stopSelf();
+            return;
+        }
+        String source = preferences.getString(SOURCE, "");
+        if (source.isEmpty()) {
+            reportFailure("El contador no está vinculado a una sesión.", null);
+            stopSelf();
+            return;
+        }
+        long steps = preferences.getLong(STEPS + source, 0) + 1;
+        preferences.edit().putLong(STEPS + source, steps).apply();
+        sendBroadcast(new Intent(UPDATE_ACTION).setPackage(getPackageName()).putExtra(SOURCE, source).putExtra(STEPS, steps));
     }
 
     @Override

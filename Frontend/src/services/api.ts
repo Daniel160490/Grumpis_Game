@@ -151,8 +151,12 @@ export const api = {
     openPack: (studentId: string) => request<PackResponse>('/user/add-grumpi', {
         method: 'POST', body: JSON.stringify({ student_id: Number(studentId) }),
     }, true),
-    updateSteps: (studentId: string, steps: number) => request<{ status: 'updated'; total_steps: number; xp: number }>('/user/update-steps', {
-        method: 'PATCH', body: JSON.stringify({ student_id: Number(studentId), steps }),
+    updateSteps: (studentId: number, sourceId: string, totalSteps: number) => request<{
+        status: 'updated'; total_steps: number; xp: number; level: number;
+        accepted_total: number; pack_available_at: string | null; pack_ready: boolean;
+        pack_wait_seconds: number; xp_to_next_level: number;
+    }>('/user/update-steps', {
+        method: 'PATCH', body: JSON.stringify({ student_id: studentId, source_id: sourceId, total_steps: totalSteps }),
     }, true),
     updateBattleStats: (studentId: string, result: 'win' | 'loss') => request<{ status: 'updated'; new_level: number }>(
         `/update-battle-stats/${encodeURIComponent(studentId)}?result=${result}`, { method: 'POST' }, true,

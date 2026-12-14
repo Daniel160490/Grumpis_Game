@@ -3,6 +3,7 @@
 import os
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import Integer, String, Text, exists, func, inspect, select, text
@@ -12,7 +13,7 @@ from werkzeug.security import generate_password_hash
 from database import engine, get_db
 from main import app
 from models.battle import GameBattle
-from models.game_profile import GamePinThrottle, GameProfile
+from models.game_profile import GamePinThrottle, GameProfile, GameStepSource, GameStepBudget
 from models.shared import grumpis, student_credentials, student_grumpis, students
 
 
@@ -98,6 +99,8 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 "CREATE TEMP TABLE student_grumpis (id serial primary key, student_id integer not null references students(id), grumpi_id integer not null references grumpis(id), acquired_at timestamp, unique(student_id, grumpi_id))",
                 "CREATE TEMP TABLE game_profiles (student_id integer primary key references students(id), pin_hash varchar(255) not null, total_steps integer not null default 0, xp integer not null default 0, level integer not null default 1, battles_won integer not null default 0, battles_lost integer not null default 0, favorite_grumpi_id integer references grumpis(id), last_pack_opened_at timestamptz)",
                 "CREATE TEMP TABLE game_auth_attempts (student_id integer primary key references students(id), attempts integer not null, window_started_at timestamptz not null)",
+                "CREATE TEMP TABLE game_step_sources (source_id varchar(36) primary key, student_id integer not null references students(id), total integer not null)",
+                "CREATE TEMP TABLE game_step_budgets (student_id integer primary key references students(id), available integer not null, updated_at timestamptz not null)",
                 "CREATE TEMP TABLE game_battles (id varchar(36) primary key, student_id integer not null references students(id), version integer not null, status varchar(10) not null, state json not null)",
             ):
                 connection.execute(text(statement))
@@ -133,7 +136,10 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
                 self.assertEqual(client.get("/user/collection/101", headers=headers).json()["unlocked_grumpis"], [42])
                 self.assertEqual(client.post("/user/favorite", json={"student_id": 101, "grumpi_id": 42}, headers=headers).status_code, 200)
-                self.assertEqual(client.patch("/user/update-steps", json={"student_id": 101, "steps": 500}, headers=headers).json()["xp"], 5)
+                source = str(uuid4())
+                self.assertEqual(client.patch("/user/update-steps", json={"student_id": 101, "source_id": source, "total_steps": 0}, headers=headers).status_code, 200)
+                self.assertEqual(client.patch("/user/update-steps", json={"student_id": 101, "source_id": source, "total_steps": 500}, headers=headers).json()["xp"], 5)
+                self.assertEqual(client.patch("/user/update-steps", json={"student_id": 101, "source_id": source, "total_steps": 500}, headers=headers).json()["total_steps"], 500)
                 self.assertEqual(client.post("/update-battle-stats/101?result=win", headers=headers).status_code, 410)
                 with patch("services.game_service.choose_pack_grumpi", return_value=77):
                     opened = client.post("/user/add-grumpi", json={"student_id": 101}, headers=headers)
@@ -261,6 +267,8 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 self.skipTest("No unlocked student without credentials or game profile and with a unique code and collection")
             if not inspect(connection).has_table(GamePinThrottle.__tablename__, schema="public"):
                 self.skipTest("The game_auth_attempts table must be created by backend startup before this test")
+            if not all(inspect(connection).has_table(table.__tablename__, schema="public") for table in (GameStepSource, GameStepBudget)):
+                self.skipTest("The step tables must be created by backend startup before this test")
             student_id, code = student
             invalid_code = "QA-MISSING"
             while connection.execute(select(exists().where(students.c.access_code == invalid_code))).scalar_one():
@@ -293,7 +301,9 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 favorite = profile["unlocked_grumpis"][0]
                 response = client.post("/user/favorite", json={"student_id": student_id, "grumpi_id": favorite}, headers=headers)
                 self.assertEqual(response.status_code, 200)
-                steps = client.patch("/user/update-steps", json={"student_id": student_id, "steps": 500}, headers=headers)
+                source = str(uuid4())
+                self.assertEqual(client.patch("/user/update-steps", json={"student_id": student_id, "source_id": source, "total_steps": 0}, headers=headers).status_code, 200)
+                steps = client.patch("/user/update-steps", json={"student_id": student_id, "source_id": source, "total_steps": 500}, headers=headers)
                 self.assertEqual(steps.status_code, 200)
                 self.assertEqual(steps.json()["total_steps"], profile["total_steps"] + 500)
                 self.assertEqual(steps.json()["xp"], profile["xp"] + 5)

@@ -7,7 +7,7 @@
 ![SQLite](https://img.shields.io/badge/Database-SQLite-003B57?style=for-the-badge&logo=sqlite)
 ![Tailwind](https://img.shields.io/badge/Styling-Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css)
 
-**Grumpi** no es solo un juego de cartas coleccionables; es un ecosistema de exploración física. Diseñado exclusivamente para dispositivos móviles, el sistema utiliza el conteo de pasos real del usuario para desbloquear recompensas y expandir su biblioteca de criaturas.
+**Grumpi** combina cartas coleccionables y actividad física. La aplicación Android puede registrar pasos para ganar experiencia; los sobres tienen una espera independiente de 24 horas.
 
 ---
 
@@ -51,13 +51,13 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 Reinicia Vite tras cambiar la variable; en una compilación queda incorporada al código generado. Para Android, `127.0.0.1` señala al propio dispositivo, no al ordenador. El backend debe permitir el origen del frontend en CORS.
 
-Para desplegar en Vercel, configura `Frontend` como raíz del proyecto y `VITE_API_URL` con la URL HTTPS del servicio Render, sin incluir secretos. Vercel ejecuta `npm run build`, publica `dist` y utiliza `vercel.json` para redirigir las rutas de la SPA a `index.html`. Configura la variable también en los entornos Preview que la necesiten y vuelve a desplegar tras modificarla. Sin la variable se conserva el backend anterior como alternativa.
+Para desplegar en Vercel, configura `Frontend` como raíz del proyecto y `VITE_API_URL` con la URL HTTPS del servicio Render, sin incluir secretos. Configura también `VITE_APP_DOWNLOAD_URL` con la URL HTTP(S) de descarga de la APK o de la tienda: el navegador muestra un aviso cerrable y, si falta el enlace, informa de que no está disponible. Vercel ejecuta `npm run build`, publica `dist` y utiliza `vercel.json` para redirigir las rutas de la SPA a `index.html`. Configura las variables también en los entornos Preview que las necesiten y vuelve a desplegar tras modificarlas. Sin `VITE_API_URL` se conserva el backend anterior como alternativa.
 
 ### Acceso de GrumpiApp
 
 Se accede con el código de alumno, respetando mayúsculas y minúsculas, y un PIN de cuatro dígitos. En el primer acceso se confirma el PIN antes de guardarlo. La sesión contiene el identificador, nombre y token, y se almacena en `localStorage` hasta su caducidad o cierre de sesión; el código y el PIN no se almacenan. No se deben usar dispositivos compartidos sin cerrar sesión.
 
-El perfil y los pasos web utilizan el perfil autenticado de GrumpiApp. Los pasos web pendientes se guardan por alumno; los pasos antiguos sin identificar no se asignan automáticamente. El combate usa las cartas reales de GrumpiApp y los endpoints `/battle/` del backend; necesita al menos tres Grumpis y se puede recuperar recargando la página de la arena. La biblioteca y los sobres siguen temporalmente deshabilitados. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
+El perfil y los pasos nativos utilizan el perfil autenticado de GrumpiApp. El navegador no cuenta pasos; los antiguos pasos web pendientes no se migran automáticamente. El combate usa las cartas reales de GrumpiApp y los endpoints `/battle/` del backend; necesita al menos tres Grumpis y se puede recuperar recargando la página de la arena. La biblioteca y los sobres siguen temporalmente deshabilitados. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
 
 En la arena, los orbes permiten cambiar de Grumpi: el cambio voluntario consume el turno y, si el activo ha sido derrotado, el cambio es obligatorio y gratuito. Este flujo requiere desplegar el backend actualizado antes que el frontend. Las imágenes locales de `src/assets/grumpis/general/` deben incluirse en el despliegue; Vite las incorpora al build y las cartas sin imagen disponible muestran un marcador.
 
@@ -80,9 +80,11 @@ cd android
 
 La APK se genera en `android/app/build/outputs/apk/debug/app-debug.apk`. También se puede abrir `Frontend/android` en Android Studio y generar el APK allí. `android:sync` compila la web en `dist` y la copia al proyecto nativo.
 
-En Ajustes, el contador Android se activa expresamente y solicita permisos de actividad física y notificaciones cuando son necesarios. Utiliza el detector de pasos del dispositivo mediante un servicio en primer plano con notificación persistente; no todos los dispositivos tienen ese sensor. El sistema puede detener el servicio y no se reinicia automáticamente tras apagar el dispositivo o forzar el cierre. Los pasos se guardan localmente y **aún no se sincronizan con el perfil ni conceden XP**. En la web se conserva el podómetro existente.
+En Ajustes, el contador Android se activa expresamente y solicita permisos de actividad física y notificaciones cuando son necesarios. Utiliza el detector de pasos del dispositivo mediante un servicio en primer plano con notificación persistente; no todos los dispositivos tienen ese sensor. Se necesita conexión al activarlo; solo cuenta desde entonces y vincula los pasos a esa cuenta. Se detiene al cerrar sesión y, al caducar, deja de contar como máximo en el siguiente evento del sensor.
 
-Sin `VITE_API_URL`, la aplicación Android usa el backend publicado, pero el backend debe permitir el origen `https://localhost` de Capacitor en CORS para que las peticiones del WebView funcionen. Este cambio no está incluido en Frontend.
+Los pasos pendientes quedan guardados en el dispositivo para la misma cuenta y se reintentan al abrir o recuperar la aplicación y cada 30 segundos mientras la vista está activa. El servicio cuenta en segundo plano, pero no envía datos HTTP por sí solo. Android puede detenerlo y no se reinicia automáticamente tras apagar el dispositivo o forzar el cierre. El servidor concede 1 XP por cada 100 pasos totales y limita la velocidad aceptada; un exceso queda pendiente para reintentarse más tarde. Los sobres dependen de la espera de 24 horas, no de los pasos, y su apertura en la interfaz sigue deshabilitada.
+
+Sin `VITE_API_URL`, la aplicación Android usa el backend publicado. El backend actualizado permite el origen `https://localhost` de Capacitor y debe desplegarse junto con el frontend actualizado para aceptar el nuevo contrato de pasos.
 
 ### 1. Clonar el repositorio
 

@@ -3,12 +3,14 @@ import Home from './components/home/Home';
 import Profile from './components/profile/Profile';
 import Settings from './components/settings/Settings';
 import Login from './components/login/Login';
-import { pedometer } from './services/PodometerService';
+import { pedometer } from './services/pedometer';
+import { isAndroidStepCounterAvailable } from './services/StepCounter';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useRef, useState } from 'react';
 import Instructions from './components/instructions/Instructions';
 import PrePlay from './components/prePlay/PrePlay';
 import Play from './components/play/Play';
+import DownloadBanner from './components/home/DownloadBanner';
 import backgroundMusic from './assets/audio/Grumpi.mp3';
 import { clearSession, getSession, SESSION_EVENT } from './services/session';
 
@@ -62,19 +64,24 @@ function App() {
   }, [session]);
 
   useEffect(() => {
-    if (Capacitor.getPlatform() === 'android') return;
-    const motion = window.DeviceMotionEvent as typeof DeviceMotionEvent & {
-      requestPermission?: () => Promise<'granted' | 'denied'>;
+    if (!Capacitor.isNativePlatform() || !isAndroidStepCounterAvailable()) return;
+    let active = true;
+    let handle: { remove: () => Promise<void> } | undefined;
+    const sync = () => { void pedometer.reconcile().catch(error => pedometer.reportError(error)); };
+    void pedometer.listen().then(listener => {
+      if (active) handle = listener;
+      else void listener.remove();
+    }).catch(error => pedometer.reportError(error));
+    sync();
+    const interval = window.setInterval(sync, 30000);
+    window.addEventListener('focus', sync);
+    return () => {
+      active = false;
+      if (handle) void handle.remove();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', sync);
     };
-    if (typeof motion?.requestPermission === 'function') {
-      motion.requestPermission()
-        .then((response: string) => {
-          if (response === 'granted') pedometer.start();
-        });
-    } else {
-      pedometer.start();
-    }
-  }, []);
+  }, [session?.studentId, session?.token]);
 
   useEffect(() => {
     // Inicializar el audio si no existe
@@ -119,7 +126,7 @@ function App() {
 
   return (
     // Quitamos el <BrowserRouter> de aquí porque ya está en main.tsx
-    <Routes>
+    <><DownloadBanner /><Routes>
       {/* --- RUTA PÚBLICA --- */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Navigate to="/login" replace />} />
@@ -177,7 +184,7 @@ function App() {
 
       {/* Redirección por defecto si la ruta no existe */}
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    </Routes></>
   );
 }
 

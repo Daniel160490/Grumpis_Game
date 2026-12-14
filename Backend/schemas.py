@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field, JsonValue, StrictInt, model_validator
 from typing import List, Optional
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 from pydantic import ConfigDict
 
 
@@ -71,7 +72,8 @@ class GrumpiRequest(StudentRequest):
 
 
 class StepsRequest(StudentRequest):
-    steps: int = Field(strict=True, gt=0, le=2147483647)
+    source_id: UUID
+    total_steps: int = Field(strict=True, ge=0, le=2147483647)
 
 
 class BattleStartRequest(StudentRequest):

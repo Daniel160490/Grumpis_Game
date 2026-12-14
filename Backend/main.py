@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import schemas
 from database import engine, get_db, Base
-from models.game_profile import GameProfile, GamePinThrottle
+from models.game_profile import GameProfile, GamePinThrottle, GameStepSource, GameStepBudget
 from models.battle import GameBattle
 from services import battle, game_auth, game_service, userServices
 
@@ -40,6 +40,7 @@ def log_exception(message: str, exc: Exception) -> None:
 origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://localhost",
     "https://grumpis-game.vercel.app",
     "https://grumpis-game-backend.vercel.app",
     "https://grumpis-game-76es3h3co-danigd71-8388s-projects.vercel.app"
@@ -57,7 +58,7 @@ app.add_middleware(
 @app.on_event("startup")
 def startup_event():
     try:
-        Base.metadata.create_all(bind=engine, tables=[GameProfile.__table__, GamePinThrottle.__table__, GameBattle.__table__])
+        Base.metadata.create_all(bind=engine, tables=[GameProfile.__table__, GamePinThrottle.__table__, GameBattle.__table__, GameStepSource.__table__, GameStepBudget.__table__])
     except Exception as e:
         log_exception("Error al inicializar las tablas del juego", e)
 
@@ -159,7 +160,7 @@ def add_grumpi_to_user(data: schemas.StudentRequest, authenticated_id: int = Dep
 @app.patch("/user/update-steps")
 def update_steps(data: schemas.StepsRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
     game_auth.require_owner(data.student_id, authenticated_id)
-    return game_service.update_steps(db, data.student_id, data.steps)
+    return game_service.update_steps(db, data.student_id, str(data.source_id), data.total_steps)
 
 # ENDPOINT DE ESTADÍSTICAS DE COMBATE
 @app.post("/update-battle-stats/{student_id}")

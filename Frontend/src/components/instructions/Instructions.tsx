@@ -6,8 +6,8 @@ const Instructions: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'app' | 'game'>('app');
     const sections = {
         app: [
-            { title: "👣 Movimiento Real", desc: "La app cuenta tus pasos en segundo plano. Camina para ganar XP y desbloquear nuevos sobres de Grumpis." },
-            { title: "📦 Apertura de Sobres", desc: "Puedes abrir un sobre cada 24 horas. ¡Asegúrate de tener la app instalada para no perder tu turno!" },
+            { title: "👣 Movimiento Real", desc: "Activa el contador en la app Android para registrar tus pasos y ganar XP. La apertura de sobres no depende de los pasos." },
+            { title: "📦 Apertura de Sobres", desc: "Los sobres tienen una espera de 24 horas. Su apertura está temporalmente deshabilitada en el juego." },
             { title: "⭐ Favoritos", desc: "Marca un Grumpi como favorito en la Biblioteca para que aparezca en tu perfil y sea tu compañero." },
             { title: "📈 Niveles", desc: "Cada 1000 XP subes de nivel. Los niveles altos desbloquearán cartas más raras en el futuro." }
         ],
