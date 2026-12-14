@@ -1,55 +1,51 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
-import grumpisRaw from '../../data/grumpis.json';
-import { type Grumpi } from '../../types/grumpi';
+import { type GameProfile } from '../../services/api';
+import { getSession } from '../../services/session';
 import confetti from 'canvas-confetti';
-
-const grumpisData = grumpisRaw as Grumpi[];
+import MessageModal from '../modal/MessageModal';
 
 const Profile: React.FC = () => {
   const navigate = useNavigate();
-  const [favoriteGrumpi, setFavoriteGrumpi] = useState<Grumpi | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [profileData, setProfileData] = useState<any>(null);
-  const [lastKnownLevel, setLastKnownLevel] = useState<number | null>(null);
+  const [profileData, setProfileData] = useState<GameProfile | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const lastKnownLevel = useRef<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
-  const username = localStorage.getItem('grumpi_user');
+  const username = String(getSession()?.studentId || '');
 
   useEffect(() => {
+    let active = true;
     const fetchProfile = async () => {
       if (!username) { navigate('/login'); return; }
 
       try {
         const data = await api.getUserCollection(username);
+        if (!active) return;
 
         // --- LÓGICA DE LEVEL UP (ANIMACIÓN) ---
-        if (lastKnownLevel !== null && data.level > lastKnownLevel) {
+        if (lastKnownLevel.current !== null && data.level > lastKnownLevel.current) {
           triggerLevelUpEffect();
         }
-        setLastKnownLevel(data.level);
+        lastKnownLevel.current = data.level;
         // --------------------------------------
 
         setProfileData(data);
-
-        // Cargar favorito
-        const favId = data.favorite_grumpi_id || localStorage.getItem('grumpi_favorito');
-        if (favId) {
-          const found = grumpisData.find(g => Number(g.id) === Number(favId));
-          if (found) setFavoriteGrumpi(found);
-        }
+        setLoadError('');
       } catch (error) {
-        console.error("Error cargando perfil:", error);
+        if (active) setLoadError(error instanceof Error ? error.message : 'No se pudo cargar el perfil.');
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     fetchProfile();
     // Refresh automático cada 30s por si el podómetro subió nivel en background
     const interval = setInterval(fetchProfile, 30000);
-    return () => clearInterval(interval);
-  }, [username, navigate, lastKnownLevel]);
+    return () => { active = false; clearInterval(interval); };
+  }, [username, navigate, attempt]);
 
   const triggerLevelUpEffect = () => {
     if (window.navigator.vibrate) window.navigator.vibrate([100, 50, 100, 50, 400]);
@@ -61,18 +57,29 @@ const Profile: React.FC = () => {
     });
   };
 
-  if (isLoading || !profileData) {
+  if (isLoading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-orange-500 font-black uppercase tracking-[0.3em] animate-pulse">
+      <div role="status" className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-orange-500 font-black uppercase tracking-[0.3em] animate-pulse">
         <div className="w-12 h-12 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-4" />
         Sincronizando Perfil...
       </div>
     );
   }
 
+  if (!profileData) {
+    return <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-6 p-6 text-white">
+      {loadError && <MessageModal title="No se pudo cargar el perfil" message={loadError} onClose={() => setLoadError('')} />}
+      <p role="alert">No se pudo cargar el perfil.</p>
+      <button onClick={() => { setIsLoading(true); setLoadError(''); setAttempt((value) => value + 1); }} className="rounded-xl bg-orange-600 px-6 py-3 font-bold">Reintentar</button>
+      <button onClick={() => navigate('/')} className="rounded-xl bg-orange-600 px-6 py-3 font-bold">Volver al menú</button>
+    </div>;
+  }
+
   // Desestructuración segura
   const { level = 1, xp = 0, battles_won = 0, battles_lost = 0, total_steps = 0, unlocked_grumpis = [] } = profileData;
   const xpTarget = level * 1000;
+  const xpRemaining = Math.max(xpTarget - xp, 0);
+  const xpProgress = Math.min(Math.max((xp / xpTarget) * 100, 0), 100);
   const winRate = (battles_won + battles_lost) > 0 ? ((battles_won / (battles_won + battles_lost)) * 100).toFixed(1) : "0.0";
   // const collectionProgress = ((unlocked_grumpis.length / 160) * 100).toFixed(1);
 
@@ -81,12 +88,13 @@ const Profile: React.FC = () => {
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e293b_0%,_#020617_70%)] opacity-40" />
 
       <div className="relative z-10 w-full max-w-2xl bg-slate-900/80 backdrop-blur-xl border-2 border-slate-800 rounded-[3rem] shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-8 duration-500">
+        {loadError && <MessageModal title="No se pudo actualizar el perfil" message={loadError} onClose={() => setLoadError('')} />}
 
         {/* CABECERA: AVATAR Y XP */}
         <div className="p-8 bg-gradient-to-b from-slate-800/50 to-transparent flex flex-col items-center">
           <div className="relative">
-            <div className={`w-28 h-28 rounded-full border-4 p-1 shadow-lg transition-all duration-500 ${level > (lastKnownLevel || 0) ? 'border-yellow-400 scale-110' : 'border-orange-500'}`}>
-              <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${username}`} className="w-full h-full rounded-full bg-slate-800" alt="avatar" />
+            <div className="w-28 h-28 rounded-full border-4 border-orange-500 p-1 shadow-lg transition-all duration-500">
+              <div aria-hidden="true" className="w-full h-full rounded-full bg-slate-800 flex items-center justify-center text-4xl">👤</div>
             </div>
             <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-orange-600 px-4 py-1 rounded-full text-[10px] font-black uppercase tracking-tighter whitespace-nowrap shadow-lg">
               RANGO NIVEL {level}
@@ -94,20 +102,24 @@ const Profile: React.FC = () => {
           </div>
 
           <h1 className="mt-6 text-3xl font-black italic uppercase tracking-tighter text-white">
-            {profileData.username}
+            {profileData.name}
           </h1>
 
           {/* BARRA DE XP */}
-          <div className="w-64 mt-4">
+          <div className="w-full max-w-64 mt-4">
             <div className="flex justify-between text-[10px] font-black text-slate-400 mb-1 uppercase tracking-widest">
               <span>PROGRESO NIVEL</span>
-              <span>{xp} / {xpTarget} XP</span>
+              <span>{xp.toLocaleString()} / {xpTarget.toLocaleString()} XP</span>
             </div>
-            <div className="w-full h-2 bg-slate-950 rounded-full border border-slate-700 overflow-hidden p-0.5">
+            <div role="progressbar" aria-label="Progreso de nivel" aria-valuemin={0} aria-valuemax={xpTarget} aria-valuenow={Math.min(Math.max(xp, 0), xpTarget)} aria-valuetext={`${xp.toLocaleString()} de ${xpTarget.toLocaleString()} XP; ${xpRemaining.toLocaleString()} XP restantes`} className="w-full h-2 bg-slate-950 rounded-full border border-slate-700 overflow-hidden p-0.5">
               <div
                 className="h-full bg-orange-500 rounded-full shadow-[0_0_10px_rgba(234,88,12,0.6)] transition-all duration-1000"
-                style={{ width: `${Math.min((xp / xpTarget) * 100, 100)}%` }}
+                style={{ width: `${xpProgress}%` }}
               />
+            </div>
+            <div className="mt-2 flex justify-between gap-2 text-[10px] font-bold text-slate-400">
+              <span>{total_steps.toLocaleString()} pasos totales</span>
+              <span>{xpRemaining.toLocaleString()} XP para subir</span>
             </div>
           </div>
         </div>
@@ -145,19 +157,12 @@ const Profile: React.FC = () => {
           {/* GRUMPI COMPAÑERO */}
           <div className="col-span-2 bg-slate-950/50 border border-slate-800 p-4 rounded-3xl flex items-center gap-6 group hover:border-orange-500/30 transition-all">
             <div className="relative w-20 h-28 bg-slate-900 rounded-xl border-2 border-slate-700 overflow-hidden shrink-0 shadow-lg group-hover:scale-105 transition-transform">
-              {favoriteGrumpi ? (
-                <>
-                  <img src={favoriteGrumpi.img_general} className="w-full h-full object-cover" alt="favorite" />
-                  <div className="absolute inset-0 bg-gradient-to-tr from-orange-500/20 via-transparent to-white/10" />
-                </>
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-800 text-3xl font-black">?</div>
-              )}
+              <div className="w-full h-full flex items-center justify-center text-slate-500 text-3xl font-black">?</div>
             </div>
             <div className="flex-1">
               <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 italic">Grumpi Compañero</h4>
               <p className="text-xl font-black text-white uppercase italic tracking-tighter">
-                {favoriteGrumpi ? favoriteGrumpi.nombre : "Sin Seleccionar"}
+                {profileData.favorite_grumpi_id ? `Grumpi #${profileData.favorite_grumpi_id}` : 'Sin seleccionar'}
               </p>
               <button
                 onClick={() => navigate('/library')}

@@ -1,15 +1,41 @@
-from sqlalchemy.orm import Session
-import schemas 
+import logging
+import traceback
+
 from fastapi import FastAPI, Depends, HTTPException, status, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-import schemas 
+
+import schemas
 from database import engine, get_db, Base
-from services import userServices
-from models.user import User
+from models.game_profile import GameProfile, GamePinThrottle
+from models.battle import GameBattle
+from services import battle, game_auth, game_service, userServices
 
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
+
+
+def log_exception(message: str, exc: Exception) -> None:
+    original = getattr(exc, "orig", None)
+    trace = traceback.TracebackException.from_exception(exc, capture_locals=False)
+    frames = []
+    while trace is not None:
+        frames.append("Traceback (most recent call last):\n" + "".join(trace.stack.format()) + trace.exc_type.__name__ + "\n")
+        trace = trace.__cause__ or (trace.__context__ if not trace.__suppress_context__ else None)
+    logger.error(
+        "%s: %s; error del controlador: %s; SQLSTATE: %s\n%s",
+        message,
+        type(exc).__name__,
+        type(original).__name__ if original is not None else "no disponible",
+        getattr(original, "pgcode", None),
+        "\nCaused by:\n".join(reversed(frames)),
+    )
+
 
 origins = [
     "http://localhost:5173",
@@ -30,9 +56,52 @@ app.add_middleware(
 @app.on_event("startup")
 def startup_event():
     try:
-        Base.metadata.create_all(bind=engine)
+        Base.metadata.create_all(bind=engine, tables=[GameProfile.__table__, GamePinThrottle.__table__, GameBattle.__table__])
     except Exception as e:
-        print(f"Error conectando a Supabase: {e}")
+        log_exception("Error al inicializar las tablas del juego", e)
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error(request: Request, exc: SQLAlchemyError):
+    log_exception("Error de base de datos", exc)
+    return JSONResponse(status_code=503, content={"detail": "Base de datos no disponible"})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path in {"/auth/check-code", "/auth/setup-pin", "/auth/login-pin"}:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": [{"loc": error["loc"], "msg": error["msg"], "type": error["type"]} for error in exc.errors()]},
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.post("/auth/check-code", response_model=schemas.CodeCheckResponse)
+def check_code(data: schemas.CodeRequest, db: Session = Depends(get_db)):
+    return game_auth.check_code(db, data.code)
+
+
+def auth_response(db: Session, student_id: int, pin_hash: str):
+    if db.get(GameProfile, student_id) is None or not pin_hash:
+        raise HTTPException(status_code=401, detail="Sesión inválida o caducada")
+    return {
+        **game_service.get_profile(db, student_id),
+        "access_token": game_auth.issue_token(student_id, pin_hash),
+        "token_type": "Bearer",
+        "expires_in": game_auth.TOKEN_MAX_AGE,
+    }
+
+
+@app.post("/auth/setup-pin", response_model=schemas.GameAuthResponse)
+def setup_pin(data: schemas.PinRequest, db: Session = Depends(get_db)):
+    student, pin_hash = game_auth.setup_pin(db, data.code, data.pin)
+    return auth_response(db, student.id, pin_hash)
+
+
+@app.post("/auth/login-pin", response_model=schemas.GameAuthResponse)
+def login_pin(data: schemas.PinRequest, db: Session = Depends(get_db)):
+    student, pin_hash = game_auth.login_pin(db, data.code, data.pin)
+    return auth_response(db, student.id, pin_hash)
 
 # ENDPOINT DE LOGIN
 @app.post("/login")
@@ -56,84 +125,59 @@ def register(user: schemas.UserCreate, db: Session = Depends(get_db)):
     return userServices.create_user(db, user)
 
 # ENDPOINT OBTENER COLECCIÓN
-@app.get("/user/collection/{username}", response_model=schemas.UserOut)
-def get_collection(username: str, db: Session = Depends(get_db)):
-    user = userServices.get_user_by_username(db, username)
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-    return user
+@app.get("/user/collection/{student_id}", response_model=schemas.GameProfileOut)
+def get_collection(student_id: int, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    game_auth.require_owner(student_id, authenticated_id)
+    return game_service.get_profile(db, student_id)
+
+@app.get("/leaderboard", response_model=list[schemas.LeaderboardEntry])
+def get_leaderboard(db: Session = Depends(get_db)):
+    try:
+        return userServices.get_leaderboard(db)
+    except SQLAlchemyError as exc:
+        log_exception("Error al consultar la clasificación", exc)
+        raise HTTPException(status_code=503, detail="No se pudo consultar la clasificación") from exc
 
 
 # ENDPOINT AÑADIR FAVORITO
 @app.post("/user/favorite")
-def set_favorite(data: dict, db: Session = Depends(get_db)):
-    success = userServices.update_favorite(db, data['username'], data['grumpi_id'])
-    if not success:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-    return {"status": "updated", "favorite_id": data['grumpi_id']}
+def set_favorite(data: schemas.GrumpiRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    game_auth.require_owner(data.student_id, authenticated_id)
+    game_service.set_favorite(db, data.student_id, data.grumpi_id)
+    return {"status": "updated", "favorite_id": data.grumpi_id}
 
 
 # ENDPOINT AÑADIR CARTA GRUMPI 
-@app.post("/user/add-grumpi")
-def add_grumpi_to_user(data: dict, db: Session = Depends(get_db)):
-    username = data.get("username")
-    grumpi_id = data.get("grumpi_id")
-    
-    user = userServices.open_pack(db, username, grumpi_id)
-    
-    if user == "wait":
-        raise HTTPException(status_code=400, detail="Debes esperar 24h para abrir otro sobre")
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-        
-    return user 
+@app.post("/user/add-grumpi", response_model=schemas.PackResponse)
+def add_grumpi_to_user(data: schemas.StudentRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    game_auth.require_owner(data.student_id, authenticated_id)
+    return game_service.open_pack(db, data.student_id)
 
 
 # ENDPOINT PARA OBTENER PASOS DEL USUARIO
 @app.patch("/user/update-steps")
-def update_steps(data: dict, db: Session = Depends(get_db)):
-    username = data.get("username")
-    steps_to_add = data.get("steps")
-    
-    if not username or steps_to_add is None:
-        raise HTTPException(status_code=400, detail="Faltan datos de sincronización")
-        
-    user = userServices.get_user_by_username(db, username)
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-    
-    # Sumamos los pasos al total actual
-    user.total_steps += steps_to_add
-    
-    # LÓGICA DE XP: Podríamos dar 1 XP por cada 100 pasos
-    xp_gained = steps_to_add // 100
-    user.xp += xp_gained
-    
-    db.commit()
-    db.refresh(user)
-    return {"status": "updated", "total_steps": user.total_steps, "xp": user.xp}
+def update_steps(data: schemas.StepsRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    game_auth.require_owner(data.student_id, authenticated_id)
+    return game_service.update_steps(db, data.student_id, data.steps)
 
 # ENDPOINT DE ESTADÍSTICAS DE COMBATE
-@app.post("/update-battle-stats/{username}")
-async def update_battle_stats(username: str, result: str, db: Session = Depends(get_db)):
-    # Usamos User directamente porque ya está importado arriba
-    user = db.query(User).filter(User.username == username).first()
-    
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-    
-    if result == "win":
-        user.battles_won += 1
-        user.xp += 100 
-    else:
-        user.battles_lost += 1
-        user.xp += 20 
-        
-    # Lógica de nivel
-    xp_target = user.level * 1000
-    if user.xp >= xp_target:
-        user.level += 1
-        user.xp -= xp_target
+@app.post("/update-battle-stats/{student_id}")
+def update_battle_stats(student_id: int, authenticated_id: int = Depends(game_auth.current_student_id)):
+    game_auth.require_owner(student_id, authenticated_id)
+    raise HTTPException(status_code=410, detail="Registra los resultados mediante el combate en el servidor")
 
-    db.commit()
-    return {"status": "updated", "new_level": user.level}
+
+@app.post("/battle/start", response_model=schemas.BattleOut)
+def start_battle(data: schemas.BattleStartRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    game_auth.require_owner(data.student_id, authenticated_id)
+    return battle.start(db, data.student_id, data.grumpi_ids)
+
+
+@app.get("/battle/{battle_id}", response_model=schemas.BattleOut)
+def get_battle(battle_id: str, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    return battle.get(db, authenticated_id, battle_id)
+
+
+@app.post("/battle/{battle_id}/turn", response_model=schemas.BattleOut)
+def battle_turn(battle_id: str, data: schemas.BattleTurnRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
+    return battle.turn(db, authenticated_id, battle_id, data.version, data.attack_index)

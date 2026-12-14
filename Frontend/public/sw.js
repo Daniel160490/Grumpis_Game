@@ -1,5 +1,5 @@
-const CACHE_NAME = 'grumpi-v1';
-const urlsToCache = ['/', '/index.html', '/static/js/main.chunk.js'];
+const CACHE_NAME = 'grumpi-v2';
+const urlsToCache = ['/', '/index.html'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -16,7 +16,8 @@ self.addEventListener('sync', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(event.request).then((response) => response || fetch(event.request))
+    caches.open(CACHE_NAME).then((cache) => cache.match(event.request)).then((response) => response || fetch(event.request))
   );
 });

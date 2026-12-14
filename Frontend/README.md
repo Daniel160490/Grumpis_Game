@@ -13,10 +13,11 @@
 
 ## 🚀 Características Principales
 
-- **Move-to-Earn (Pedometer Integration):** Desbloquea diferentes tipos de sobres (Bronce, Solaris) según tu actividad física diaria.
-- **Gestión de Biblioteca:** Colecciona hasta 160 Grumpis únicos con estadísticas personalizadas (PS, ataques, tipos).
-- **Grumpi Compañero:** Selecciona a tu carta favorita para que te acompañe y se muestre en tu perfil global de entrenador.
-- **Seguridad de Nivel Militar:** Autenticación de usuarios mediante hash de contraseñas (Bcrypt) y persistencia en base de datos relacional.
+- **Pasos:** El perfil muestra la actividad sincronizada; la apertura de sobres está temporalmente deshabilitada.
+- **Biblioteca y Grumpi compañero:** La identificación y selección de cartas están temporalmente deshabilitadas.
+- **Progreso del entrenador:** El perfil muestra los pasos totales, la XP actual y la XP restante para el siguiente nivel. La información se actualiza al consultar el perfil.
+- **Clasificación global:** Pendiente de integración con los perfiles de GrumpiApp.
+- **Acceso:** Código de GrumpiApp y PIN de cuatro dígitos, almacenado como hash en el backend.
 - **UI/UX Cyberpunk:** Interfaz optimizada para móviles con efectos de desenfoque de fondo (Glassmorphism) y animaciones fluidas.
 
 ---
@@ -38,9 +39,45 @@ El proyecto sigue una estructura desacoplada para garantizar la escalabilidad:
 - **Tailwind CSS:** Diseño responsivo y moderno basado en utilidades.
 - **API Service:** Capa de comunicación centralizada para peticiones asíncronas.
 
+### Conexión con la API
+
+Todas las peticiones del juego usan `VITE_API_URL`. Sin esa variable se utiliza el backend de producción. Para probar con el servidor local desde `Frontend/` en PowerShell:
+
+```powershell
+$env:VITE_API_URL = 'http://127.0.0.1:8000'
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Reinicia Vite tras cambiar la variable; en una compilación queda incorporada al código generado. Para Android, `127.0.0.1` señala al propio dispositivo, no al ordenador. El backend debe permitir el origen del frontend en CORS.
+
+### Acceso de GrumpiApp
+
+Se accede con el código de alumno, respetando mayúsculas y minúsculas, y un PIN de cuatro dígitos. En el primer acceso se confirma el PIN antes de guardarlo. La sesión contiene el identificador, nombre y token, y se almacena en `localStorage` hasta su caducidad o cierre de sesión; el código y el PIN no se almacenan. No se deben usar dispositivos compartidos sin cerrar sesión.
+
+El perfil y los pasos web utilizan el perfil autenticado de GrumpiApp. Los pasos web pendientes se guardan por alumno; los pasos antiguos sin identificar no se asignan automáticamente. La biblioteca, batallas y sobres están temporalmente deshabilitados: el backend devuelve IDs de GrumpiApp, pero no la correspondencia con las cartas locales. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
+
+Con Node.js 24 se pueden ejecutar las pruebas de sesión desde `Frontend/` mediante `node --test tests\session.test.mjs`.
+
 ---
 
 ## 🛠️ Instalación y Configuración
+
+### Android (APK de depuración)
+
+Se necesitan Node.js, Android Studio con JDK 21 y Android SDK 36. Desde `Frontend/`:
+
+```powershell
+npm ci
+npm run android:sync
+cd android
+.\gradlew.bat assembleDebug
+```
+
+La APK se genera en `android/app/build/outputs/apk/debug/app-debug.apk`. También se puede abrir `Frontend/android` en Android Studio y generar el APK allí. `android:sync` compila la web en `dist` y la copia al proyecto nativo.
+
+En Ajustes, el contador Android se activa expresamente y solicita permisos de actividad física y notificaciones cuando son necesarios. Utiliza el detector de pasos del dispositivo mediante un servicio en primer plano con notificación persistente; no todos los dispositivos tienen ese sensor. El sistema puede detener el servicio y no se reinicia automáticamente tras apagar el dispositivo o forzar el cierre. Los pasos se guardan localmente y **aún no se sincronizan con el perfil ni conceden XP**. En la web se conserva el podómetro existente.
+
+Sin `VITE_API_URL`, la aplicación Android usa el backend publicado, pero el backend debe permitir el origen `https://localhost` de Capacitor en CORS para que las peticiones del WebView funcionen. Este cambio no está incluido en Frontend.
 
 ### 1. Clonar el repositorio
 

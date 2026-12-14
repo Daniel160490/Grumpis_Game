@@ -1,20 +1,18 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Home from './components/home/Home';
-import Register from './components/register/Register';
-import Play from './components/play/Play';
-import PrePlay from './components/prePlay/PrePlay';
-import Library from './components/library/Library';
 import Profile from './components/profile/Profile';
 import Settings from './components/settings/Settings';
 import Login from './components/login/Login';
 import { pedometer } from './services/PodometerService';
-import { useEffect, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { useEffect, useRef, useState } from 'react';
 import Instructions from './components/instructions/Instructions';
 import backgroundMusic from './assets/audio/Grumpi.mp3';
+import { clearSession, getSession, SESSION_EVENT } from './services/session';
 
 // Componente Portero (ProtectedRoute)
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const user = localStorage.getItem('grumpi_user');
+  const user = getSession();
 
   // Si no hay usuario en el sistema, mandamos al LOGIN
   if (!user) {
@@ -24,12 +22,50 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
+const Unavailable = ({ ranking = false }: { ranking?: boolean }) => (
+  <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+    <div className="w-full max-w-md rounded-3xl border-2 border-slate-800 bg-slate-900 p-8 text-center">
+      <h1 className="text-2xl font-black text-orange-500">Aún no disponible</h1>
+      <p className="mt-4 text-slate-300">{ranking
+        ? 'La clasificación disponible corresponde a las cuentas anteriores, no a los perfiles de GrumpiApp.'
+        : 'Estamos preparando las cartas de GrumpiApp para que se muestren correctamente en el juego.'}</p>
+      <a href="/" className="inline-block mt-6 rounded-xl bg-orange-600 px-6 py-3 font-black text-white">Volver al menú</a>
+    </div>
+  </main>
+);
+
 function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [session, setSession] = useState(getSession);
 
   useEffect(() => {
-    if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
-      (DeviceMotionEvent as any).requestPermission()
+    const updateSession = () => setSession(getSession());
+    window.addEventListener(SESSION_EVENT, updateSession);
+    window.addEventListener('storage', updateSession);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, updateSession);
+      window.removeEventListener('storage', updateSession);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      if (localStorage.getItem('grumpi_session')) clearSession();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!getSession()) clearSession();
+    }, Math.max(0, session.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [session]);
+
+  useEffect(() => {
+    if (Capacitor.getPlatform() === 'android') return;
+    const motion = window.DeviceMotionEvent as typeof DeviceMotionEvent & {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof motion?.requestPermission === 'function') {
+      motion.requestPermission()
         .then((response: string) => {
           if (response === 'granted') pedometer.start();
         });
@@ -84,7 +120,7 @@ function App() {
     <Routes>
       {/* --- RUTA PÚBLICA --- */}
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
+      <Route path="/register" element={<Navigate to="/login" replace />} />
 
 
       {/* --- RUTAS PROTEGIDAS --- */}
@@ -100,9 +136,15 @@ function App() {
         </ProtectedRoute>
       } />
 
+      <Route path="/leaderboard" element={
+        <ProtectedRoute>
+          <Unavailable ranking />
+        </ProtectedRoute>
+      } />
+
       <Route path="/library" element={
         <ProtectedRoute>
-          <Library />
+          <Unavailable />
         </ProtectedRoute>
       } />
 
@@ -114,13 +156,13 @@ function App() {
 
       <Route path="/preplay" element={
         <ProtectedRoute>
-          <PrePlay />
+          <Unavailable />
         </ProtectedRoute>
       } />
 
       <Route path="/play" element={
         <ProtectedRoute>
-          <Play />
+          <Unavailable />
         </ProtectedRoute>
       } />
 

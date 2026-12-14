@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
+import MessageModal from '../modal/MessageModal';
 
 const Footer: React.FC = () => {
   const currentYear = new Date().getFullYear();
+  const [message, setMessage] = useState('');
 
   return (
     <footer className="w-full py-8 mt-auto relative z-10 border-t border-slate-900/30 bg-slate-950/40 backdrop-blur-md">
+      {message && <MessageModal title="Información" message={message} onClose={() => setMessage('')} />}
       <div className="max-w-5xl mx-auto px-6 flex flex-col sm:flex-row justify-between items-center gap-4 sm:gap-0">
         
         {/* Info de Autoría Compacta */}
@@ -21,7 +24,7 @@ const Footer: React.FC = () => {
         {/* Enlaces Legales en una sola línea */}
         <div className="flex items-center gap-4">
           <button 
-            onClick={() => alert('Solo almacenamiento local (LocalStorage).')}
+            onClick={() => setMessage('La aplicación utiliza almacenamiento local para guardar la sesión y los ajustes.')}
             className="text-[8px] font-black uppercase tracking-widest text-slate-600 hover:text-orange-500 transition-colors"
           >
             Cookies
@@ -30,7 +33,7 @@ const Footer: React.FC = () => {
           <span className="text-slate-800 text-[8px]">•</span>
           
           <button 
-            onClick={() => alert('Datos encriptados localmente.')}
+            onClick={() => setMessage('La sesión se almacena en este dispositivo hasta que caduca o cierras sesión.')}
             className="text-[8px] font-black uppercase tracking-widest text-slate-600 hover:text-orange-500 transition-colors"
           >
             Privacidad

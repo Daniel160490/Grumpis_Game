@@ -4,6 +4,7 @@ import grumpisRaw from '../../data/grumpis.json';
 import { type Grumpi } from '../../types/grumpi';
 import Footer from '../footer/Footer';
 import { api } from '../../services/api';
+import MessageModal from '../modal/MessageModal';
 
 const grumpisData = grumpisRaw as Grumpi[];
 
@@ -57,9 +58,9 @@ const handleRegister = async (e: React.FormEvent) => {
       if (window.navigator.vibrate) window.navigator.vibrate([100, 50, 100]);
     }, 1500);
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     setIsLoading(false);
-    setError(err.message);
+    setError(err instanceof Error ? err.message : 'No se pudo crear la cuenta');
   }
 };
 
@@ -75,6 +76,7 @@ const handleRegister = async (e: React.FormEvent) => {
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans select-none">
+      {error && <MessageModal title="Error de registro" message={error} onClose={() => setError('')} />}
       
       {/* Fondo decorativo */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e293b_0%,_#020617_70%)] opacity-40" />
@@ -143,8 +145,6 @@ const handleRegister = async (e: React.FormEvent) => {
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Repetir contraseña</label>
                 <input type="password" name="confirmPassword" value={formData.confirmPassword} onChange={handleChange} placeholder="••••••••" className="w-full bg-slate-950 border-2 border-slate-800 rounded-2xl py-4 px-6 text-white placeholder:text-slate-700 focus:border-orange-500 focus:outline-none transition-all" />
               </div>
-
-              {error && <div className="bg-red-950/30 border border-red-500/50 p-3 rounded-xl text-red-500 text-[10px] font-black uppercase text-center shake">⚠️ {error}</div>}
 
               <button type="submit" disabled={isLoading} className={`w-full py-5 rounded-2xl font-black text-lg transition-all active:scale-95 shadow-xl flex items-center justify-center gap-3 ${isLoading ? 'bg-slate-800 text-slate-600' : 'bg-orange-600 hover:bg-orange-500 text-white shadow-orange-950/20'}`}>
                 {isLoading ? (<><div className="w-5 h-5 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />PROCESANDO...</>) : ('CREAR CUENTA')}

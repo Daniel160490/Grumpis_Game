@@ -1,0 +1,55 @@
+# Backend del juego
+
+## Base de datos y autenticación
+
+`DATABASE_URL` debe apuntar a la misma base de datos que GrumpiApp. Se consultan las tablas existentes `students` (`id`, `nombre`, `access_code`), `student_credentials`, `grumpis` y `student_grumpis`; no se crean ni se modifican sus columnas. El arranque crea las tablas propias `game_profiles`, `game_auth_attempts` y `game_battles` si no existen. El despliegue necesita permiso para crearlas, incluso si existía la tabla anterior `game_pin_throttles`; esta última se conserva sin modificar y sus intentos pendientes no se trasladan. `create_all` no migra tablas existentes: comprueba los permisos y aplica las migraciones necesarias antes de desplegar.
+
+Configura `GAME_AUTH_SECRET` con una clave aleatoria de al menos 32 bytes, idéntica en todas las instancias y persistente entre reinicios. No la guardes en el repositorio. Sin ella no se crean sesiones. Se reutiliza el PIN compartido de GrumpiApp y se limita a cinco intentos por alumno cada 15 minutos, incluso antes de crear su perfil de juego. El código de acceso debe tratarse como secreto: quien lo conozca puede configurar inicialmente el PIN compartido.
+
+## Contrato de la API
+
+- `POST /auth/check-code`: `{ "code": "..." }` devuelve `{ "name": "...", "status": "setup_pin" | "require_pin" }`. La búsqueda elimina únicamente los espacios exteriores y distingue mayúsculas y minúsculas; se debe introducir el código completo. Si hay más de una coincidencia exacta, devuelve 409 sin seleccionar alumno. La misma búsqueda se aplica a la configuración y al inicio de sesión.
+- `POST /auth/setup-pin` y `POST /auth/login-pin`: `{ "code": "...", "pin": "0123" }` devuelven el perfil, `access_token`, `token_type` y `expires_in`. Un PIN incorrecto devuelve 401; si ya está configurado, la configuración devuelve 409. Se verifican hashes Werkzeug y bcrypt existentes en `student_credentials`. Los PIN nuevos usan scrypt compatible con GrumpiApp.
+- El perfil contiene `student_id`, `name`, `total_steps`, `xp`, `level`, `battles_won`, `battles_lost`, `favorite_grumpi_id`, `last_pack_opened_at`, `unlocked_grumpis` y `grumpis`. `unlocked_grumpis` conserva los IDs numéricos; `grumpis` incluye las columnas compartidas de cada carta, `acquired_at` y `PS` como alias de `ps`. Los IDs son los de `grumpis`, no los números de la Grumpidex.
+- Los siguientes endpoints requieren `Authorization: Bearer <access_token>` y solo permiten acceder al alumno de esa sesión:
+  - `GET /user/collection/{student_id}`
+  - `POST /user/favorite`: `{ "student_id": 1, "grumpi_id": 42 }`, siempre que el Grumpi ya pertenezca al alumno.
+  - `POST /user/add-grumpi`: `{ "student_id": 1 }`. El servidor elige una entrada disponible entre las Grumpidex `001`–`160`, aplica una espera de 24 horas y devuelve el perfil más `opened_grumpi_id`. Los duplicados no se añaden otra vez.
+  - `PATCH /user/update-steps`: `{ "student_id": 1, "steps": 500 }`.
+  - `POST /battle/start`: `{ "student_id": 1, "grumpi_ids": [42, 77, 99] }`. Exige tres Grumpis distintos de la colección. El servidor elige tres rivales del catálogo y guarda una instantánea del combate.
+  - `GET /battle/{battle_id}` recupera el estado del combate propio, incluso después de perder una respuesta.
+  - `POST /battle/{battle_id}/turn`: `{ "version": 0, "attack_index": 0 }`. El jugador ataca primero y después el rival usa su primer ataque. Se avanza automáticamente al siguiente Grumpi derrotado. La respuesta incluye `battle_id`, `version`, `status` (`active`, `win` o `loss`), los equipos `player` y `opponent`, índices `player_active` y `opponent_active`, y `last_turn`. La versión empieza en 0 y aumenta por turno; una versión antigua o un combate finalizado devuelve 409. Al agotarse un equipo, el índice activo es igual al tamaño del equipo.
+  - `POST /update-battle-stats/{student_id}` devuelve 410: ya no acepta resultados enviados por el cliente.
+
+El daño básico es 10 si `ataques` está vacío o es nulo. Se admiten arrays JSON o texto JSON con ataques `{ "nombre": "...", "efecto": "20 daño", "tipo": "Fuego" }`; `efecto` también admite un número como texto y `tipo` es opcional. Efectos complejos, curaciones y estados aún no están implementados: se devuelve 503 si se encuentran, sin sustituirlos silenciosamente. La tabla provisional es Fuego > Vida > Tierra > Rayo > Agua > Fuego, con ventaja ×1,5 y desventaja ×0,5; Luz y Oscuridad tienen ventaja mutua; los demás cruces son neutros. El daño se redondea hacia abajo, con mínimo 1.
+
+La victoria concede 100 XP y la derrota 20 XP, con el umbral anterior de `nivel * 1000`. Estado y recompensa se confirman juntos; los turnos concurrentes con la misma versión no pueden duplicarla. Las sesiones duran ocho horas. Los pasos todavía proceden del cliente: el token protege la identidad, pero no verifica la autenticidad de esas mediciones.
+
+Los usuarios antiguos de `users` no se migran ni se vinculan automáticamente. `/login`, `/register` y `/leaderboard` continúan perteneciendo al sistema anterior; no crean sesiones del juego vinculadas a GrumpiApp. El arranque no crea la tabla antigua `users` en bases nuevas; estos endpoints necesitan que ya exista. En la base de Supabase inspeccionada no existe esa tabla y esos endpoints devuelven 503. Los cambios de contrato requieren adaptar el frontend por separado. La configuración CORS existente no se ha modificado.
+
+El PIN creado desde el juego permite iniciar sesión en GrumpiApp, pero no se rellena `pin_encrypted`: el panel docente no podrá mostrar ese PIN hasta que se configure desde GrumpiApp. No se copia ni se expone la clave de cifrado de GrumpiApp. Los cambios de PIN compartido invalidan los tokens del juego.
+
+Al crear un `game_profile` se copia el hash compartido a `game_profiles.pin_hash` para compatibilidad con esquemas que lo exigen. La autenticación y la invalidación de sesiones dependen exclusivamente de `student_credentials`; la copia no se actualiza al cambiar el PIN y nunca se devuelve. Un PIN antiguo exclusivo del juego no se migra automáticamente. Las nuevas capturas guardan `acquired_at` en UTC, como GrumpiApp.
+
+Los errores registran las tramas de la traza y sus causas, el tipo y el SQLSTATE, sin incluir mensajes ni valores de parámetros que puedan contener códigos o credenciales.
+
+## Pruebas
+
+Desde `Backend/`:
+
+```powershell
+python -m pip install -r requirements.txt -r tests/requirements.txt
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+Por defecto, las pruebas usan SQLite en memoria con tablas compartidas simuladas y no acceden a la base de datos de GrumpiApp.
+
+Para comprobar PostgreSQL real, configura `DATABASE_URL` y ejecuta explícitamente:
+
+```powershell
+$env:RUN_SUPABASE_INTEGRATION = '1'
+python -m unittest discover -s tests -p "test_supabase_integration.py" -v
+Remove-Item Env:\RUN_SUPABASE_INTEGRATION
+```
+
+La suite comprueba el esquema y un código real con consultas de solo lectura, y ejecuta el ciclo de autenticación y colección en tablas PostgreSQL temporales con datos ficticios. También prueba un alumno real con colección mediante un hash de prueba dentro de una transacción revertida; bloquea las filas implicadas y comprueba la restauración, pero no verifica su PIN real. El ciclo opcional de alta sobre un alumno real requiere uno sin credencial ni perfil. Si faltan alumnos adecuados o `game_auth_attempts`, se omiten los ciclos correspondientes. Las pruebas usan un secreto temporal sin modificar el entorno de despliegue. Deben ejecutarse solo con autorización para probar la base configurada.

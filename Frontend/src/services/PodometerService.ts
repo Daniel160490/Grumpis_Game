@@ -1,16 +1,13 @@
 import { api } from './api';
+import { getSession } from './session';
 
 class PedometerService {
     private lastX = 0;
     private lastY = 0;
     private lastZ = 0;
     private threshold = 12.5; // Sensibilidad: un valor entre 10 y 15 suele ser un paso
-    private username: string | null = null;
     private isRunning = false;
-
-    constructor() {
-        this.username = localStorage.getItem('grumpi_user');
-    }
+    private isSyncing = false;
 
     public async start() {
         if (this.isRunning) return;
@@ -24,9 +21,9 @@ class PedometerService {
             // 2. Intentar Wake Lock para que no se duerma en el bolsillo
             if ('wakeLock' in navigator) {
                 try {
-                    await (navigator as any).wakeLock.request('screen');
+                    await navigator.wakeLock.request('screen');
                     console.log("[Grumpi OS] Wake Lock Activo.");
-                } catch (err) {
+                } catch {
                     console.warn("Wake Lock no permitido por el sistema.");
                 }
             }
@@ -34,13 +31,15 @@ class PedometerService {
             // 3. Sincronización periódica cada 2 minutos si hay pasos
             setInterval(() => this.syncWithBackend(), 120000);
         } else {
-            alert("Tu dispositivo no tiene acelerómetro compatible.");
+            console.warn("Tu dispositivo no tiene acelerómetro compatible.");
         }
     }
 
     private handleMotion(event: DeviceMotionEvent) {
         const acc = event.accelerationIncludingGravity;
         if (!acc) return;
+        const session = getSession();
+        if (!session) return;
 
         // Fórmula básica de detección de picos de movimiento
         const deltaX = Math.abs(this.lastX - (acc.x || 0));
@@ -49,8 +48,9 @@ class PedometerService {
 
         if (deltaX + deltaY + deltaZ > this.threshold) {
             // Guardamos en local para no perder pasos si se refresca la pestaña
-            const currentTemp = Number(localStorage.getItem('temp_steps') || 0);
-            localStorage.setItem('temp_steps', String(currentTemp + 1));
+            const key = `grumpi_steps_${session.studentId}`;
+            const currentTemp = Number(localStorage.getItem(key) || 0);
+            localStorage.setItem(key, String(currentTemp + 1));
 
             // Pequeño debounce manual
             this.lastX = acc.x || 0;
@@ -60,16 +60,22 @@ class PedometerService {
     }
 
     private async syncWithBackend() {
-        const stepsToSync = Number(localStorage.getItem('temp_steps') || 0);
-        this.username = localStorage.getItem('grumpi_user');
+        const session = getSession();
+        if (!session || this.isSyncing) return;
+        const key = `grumpi_steps_${session.studentId}`;
+        const stepsToSync = Number(localStorage.getItem(key) || 0);
 
-        if (stepsToSync > 0 && this.username) {
+        if (stepsToSync > 0) {
+            this.isSyncing = true;
             try {
                 console.log(`[Grumpi OS] Sincronizando ${stepsToSync} pasos...`);
-                await api.updateSteps(this.username, stepsToSync);
-                localStorage.setItem('temp_steps', '0'); // Reset tras éxito
+                await api.updateSteps(String(session.studentId), stepsToSync);
+                const current = Number(localStorage.getItem(key) || 0);
+                localStorage.setItem(key, String(Math.max(0, current - stepsToSync)));
             } catch (e) {
-                console.error("Fallo de red en sincronización de pasos.");
+                console.error("Fallo en sincronización de pasos:", e);
+            } finally {
+                this.isSyncing = false;
             }
         }
     }

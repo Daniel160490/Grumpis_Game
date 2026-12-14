@@ -1,86 +1,102 @@
-const API_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-    ? 'http://localhost:8000'
-    : 'https://grumpis-game-backend.vercel.app';
+import { clearSession, getSession } from './session';
+
+const API_URL = (import.meta.env.VITE_API_URL?.trim() || 'https://grumpis-game-backend.vercel.app').replace(/\/+$/, '');
+
+export interface GameProfile {
+    student_id: number;
+    name: string;
+    total_steps: number;
+    xp: number;
+    level: number;
+    battles_won: number;
+    battles_lost: number;
+    favorite_grumpi_id: number | null;
+    last_pack_opened_at: string | null;
+    unlocked_grumpis: number[];
+}
+
+export interface AuthResponse extends GameProfile {
+    access_token: string;
+    token_type: 'Bearer';
+    expires_in: number;
+}
+
+export interface PackResponse extends GameProfile {
+    opened_grumpi_id: number;
+}
+
+export interface LeaderboardEntry {
+    username: string;
+    level: number;
+    battles_won: number;
+}
+
+export class ApiError extends Error {
+    readonly status: number;
+    constructor(message: string, status: number) {
+        super(message);
+        this.status = status;
+    }
+}
+
+async function request<T>(path: string, options: RequestInit = {}, authenticated = false): Promise<T> {
+    const headers = new Headers(options.headers);
+    if (options.body) headers.set('Content-Type', 'application/json');
+    let token: string | undefined;
+    if (authenticated) {
+        const session = getSession();
+        if (!session) {
+            clearSession();
+            throw new ApiError('Tu sesión ha caducado. Vuelve a entrar.', 401);
+        }
+        token = session.token;
+        headers.set('Authorization', `Bearer ${token}`);
+    }
+    let response: Response;
+    try {
+        response = await fetch(`${API_URL}${path}`, { ...options, headers });
+    } catch {
+        throw new Error('No se pudo conectar con el servidor. Comprueba tu conexión.');
+    }
+    if (!response.ok) {
+        if (authenticated && response.status === 401 && getSession()?.token === token) clearSession();
+        let detail = '';
+        try {
+            const body: unknown = await response.json();
+            if (typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string') detail = body.detail;
+        } catch {
+            // Some server errors have no JSON body.
+        }
+        throw new ApiError(detail || 'No se pudo completar la petición. Inténtalo de nuevo.', response.status);
+    }
+    return response.json() as Promise<T>;
+}
 
 export const api = {
-    // Registro de nuevo Entrenador
-    register: async (username: string, password: string) => {
-        const response = await fetch(`${API_URL}/register`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password }),
-        });
-
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.detail || 'Error en el registro');
-        }
-
-        return await response.json(); // Devuelve el UserOut (con sus 3 Grumpis)
-    },
-
-    // Login (Próximamente con JWT)
-    login: async (username: string, password: string) => {
-        // Por ahora una validación simple contra el backend
-        const response = await fetch(`${API_URL}/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password }),
-        });
-
-        if (!response.ok) throw new Error('Credenciales incorrectas');
-        return await response.json();
-    },
-
-    getUserCollection: async (username: string) => {
-        const response = await fetch(`${API_URL}/user/collection/${username}`);
-        if (!response.ok) throw new Error('No se pudo obtener la biblioteca');
-        return await response.json(); // { unlocked_grumpis: [1, 2, 3] }
-    },
-
-    updateFavorite: async (username: string, grumpi_id: number) => {
-        await fetch(`${API_URL}/user/favorite`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, grumpi_id }),
-        });
-    },
-
-    addGrumpitoCollection: async (username: string, grumpi_id: number) => {
-        const response = await fetch(`${API_URL}/user/add-grumpi`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, grumpi_id }),
-        });
-
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.detail || 'Error al guardar el Grumpi');
-        }
-
-        return await response.json();
-    },
-
-
-    updateSteps: async (username: string, steps: number) => {
-        const response = await fetch(`${API_URL}/user/update-steps`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, steps }),
-        });
-
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.detail || 'Error al sincronizar pasos');
-        }
-
-        return await response.json();
-    },
-
-    async updateBattleStats(username: string, result: 'win' | 'loss') {
-        const response = await fetch(`${API_URL}/update-battle-stats/${username}?result=${result}`, {
-            method: 'POST',
-        });
-        return response.json();
-    },
+    register: (username: string, password: string) => request<{ username: string; unlocked_grumpis: number[] }>('/register', {
+        method: 'POST', body: JSON.stringify({ username, password }),
+    }),
+    checkCode: (code: string) => request<{ name: string; status: 'setup_pin' | 'require_pin' }>('/auth/check-code', {
+        method: 'POST', body: JSON.stringify({ code }),
+    }),
+    setupPin: (code: string, pin: string) => request<AuthResponse>('/auth/setup-pin', {
+        method: 'POST', body: JSON.stringify({ code, pin }),
+    }),
+    loginPin: (code: string, pin: string) => request<AuthResponse>('/auth/login-pin', {
+        method: 'POST', body: JSON.stringify({ code, pin }),
+    }),
+    getUserCollection: (studentId: string) => request<GameProfile>(`/user/collection/${encodeURIComponent(studentId)}`, {}, true),
+    getLeaderboard: () => request<LeaderboardEntry[]>('/leaderboard'),
+    updateFavorite: (studentId: string, grumpi_id: number) => request<{ status: 'updated'; favorite_id: number }>('/user/favorite', {
+        method: 'POST', body: JSON.stringify({ student_id: Number(studentId), grumpi_id }),
+    }, true),
+    openPack: (studentId: string) => request<PackResponse>('/user/add-grumpi', {
+        method: 'POST', body: JSON.stringify({ student_id: Number(studentId) }),
+    }, true),
+    updateSteps: (studentId: string, steps: number) => request<{ status: 'updated'; total_steps: number; xp: number }>('/user/update-steps', {
+        method: 'PATCH', body: JSON.stringify({ student_id: Number(studentId), steps }),
+    }, true),
+    updateBattleStats: (studentId: string, result: 'win' | 'loss') => request<{ status: 'updated'; new_level: number }>(
+        `/update-battle-stats/${encodeURIComponent(studentId)}?result=${result}`, { method: 'POST' }, true,
+    ),
 };
