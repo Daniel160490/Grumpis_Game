@@ -107,9 +107,9 @@ class SupabaseIntegrationTests(unittest.TestCase):
             ])
             connection.execute(student_credentials.insert().values(student_id=101, pin_hash=generate_password_hash("0123", method="scrypt")))
             connection.execute(grumpis.insert(), [
-                {"id": 42, "n_grumpidex": "001", "nombre": "Prueba", "ps": 50, "clase": "basico", "ataques": [{"nombre": "Ataque", "efecto": "10 daño"}], "tipo": "agua"},
-                {"id": 77, "n_grumpidex": "002", "nombre": "Segundo", "ps": 60, "clase": "basico", "ataques": [], "tipo": "agua"},
-                {"id": 99, "n_grumpidex": "003", "nombre": "Tercero", "ps": 70, "clase": "basico", "ataques": [], "tipo": "fuego"},
+                {"id": 42, "n_grumpidex": "001", "nombre": "Prueba", "ps": 50, "clase": "basico", "ataques": [{"nombre": "Ataque", "efecto": "10 daño"}, {"nombre": "Curar", "efecto": "cura 10"}], "tipo": "agua", "img_general": "assets/prueba.png"},
+                {"id": 77, "n_grumpidex": "002", "nombre": "Segundo", "ps": 60, "clase": "basico", "ataques": [], "tipo": "agua", "img_general": None},
+                {"id": 99, "n_grumpidex": "003", "nombre": "Tercero", "ps": 70, "clase": "basico", "ataques": [], "tipo": "fuego", "img_general": None},
             ])
             connection.execute(student_grumpis.insert().values(student_id=101, grumpi_id=42))
 
@@ -128,7 +128,7 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 login = client.post("/auth/login-pin", json={"code": " GRU-6445 ", "pin": "0123"})
                 self.assertEqual(login.status_code, 200)
                 self.assertEqual(login.json()["grumpis"][0]["PS"], 50)
-                self.assertEqual(login.json()["grumpis"][0]["ataques"], [{"nombre": "Ataque", "efecto": "10 daño"}])
+                self.assertEqual(login.json()["grumpis"][0]["ataques"], [{"nombre": "Ataque", "efecto": "10 daño"}, {"nombre": "Curar", "efecto": "cura 10"}])
                 self.assertEqual(connection.execute(select(GameProfile.pin_hash).where(GameProfile.student_id == 101)).scalar_one(), connection.execute(select(student_credentials.c.pin_hash).where(student_credentials.c.student_id == 101)).scalar_one())
                 headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
                 self.assertEqual(client.get("/user/collection/101", headers=headers).json()["unlocked_grumpis"], [42])
@@ -144,16 +144,23 @@ class SupabaseIntegrationTests(unittest.TestCase):
                 connection.execute(student_grumpis.insert().values(student_id=101, grumpi_id=99))
                 started = client.post("/battle/start", json={"student_id": 101, "grumpi_ids": [42, 77, 99]}, headers=headers)
                 self.assertEqual(started.status_code, 200)
+                self.assertEqual(started.json()["player"][0]["image_url"], "/assets/prueba.png")
+                self.assertEqual(len(started.json()["player"][0]["ataques"]), 2)
                 battle_id = started.json()["battle_id"]
+                switched = client.post(f"/battle/{battle_id}/turn", json={"version": 0, "action": "switch", "target_index": 1}, headers=headers)
+                self.assertEqual(switched.status_code, 200)
+                self.assertEqual(switched.json()["player_active"], 1)
+                self.assertEqual(switched.json()["last_turn"][0]["kind"], "switch")
+                self.assertEqual(switched.json()["last_turn"][1]["target"], "player")
                 state = connection.execute(select(GameBattle.state).where(GameBattle.id == battle_id)).scalar_one()
                 for rival in state["opponent"]:
                     rival["hp"] = 1
                 connection.execute(GameBattle.__table__.update().where(GameBattle.id == battle_id).values(state=state))
-                for version in range(3):
+                for version in range(1, 4):
                     turn = client.post(f"/battle/{battle_id}/turn", json={"version": version, "attack_index": 0}, headers=headers)
                     self.assertEqual(turn.status_code, 200)
                 self.assertEqual(turn.json()["status"], "win")
-                self.assertEqual(client.post(f"/battle/{battle_id}/turn", json={"version": 3, "attack_index": 0}, headers=headers).status_code, 409)
+                self.assertEqual(client.post(f"/battle/{battle_id}/turn", json={"version": 4, "attack_index": 0}, headers=headers).status_code, 409)
                 self.assertEqual(client.get("/user/collection/101", headers=headers).json()["xp"], 105)
                 self.assertEqual(client.post("/auth/check-code", json={"code": "GRU-5000"}).json()["status"], "setup_pin")
                 setup = client.post("/auth/setup-pin", json={"code": "GRU-5000", "pin": "0456"})

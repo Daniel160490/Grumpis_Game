@@ -15,6 +15,21 @@ export interface BattleAttack {
     nombre: string;
     tipo: string;
     damage: number;
+    dano: number;
+    efecto: string;
+}
+
+export interface BattleEvent {
+    side: 'player' | 'opponent';
+    target: 'player' | 'opponent' | null;
+    kind: 'attack' | 'burn' | 'paralysis' | 'switch';
+    attack: string;
+    damage: number;
+    detail: string;
+    effectiveness: 'neutral' | 'super_effective' | 'not_very_effective';
+    critical: boolean;
+    actor_index: number | null;
+    target_index: number | null;
 }
 
 export interface BattleGrumpi extends CollectionGrumpi {
@@ -30,7 +45,8 @@ export interface Battle {
     opponent: BattleGrumpi[];
     player_active: number;
     opponent_active: number;
-    last_turn: { side: 'player' | 'opponent'; attack: string; damage: number }[];
+    last_turn: BattleEvent[];
+    requires_switch: boolean;
 }
 
 export interface GameProfile {
@@ -124,6 +140,9 @@ export const api = {
     getBattle: (battleId: string) => request<Battle>(`/battle/${encodeURIComponent(battleId)}`, {}, true),
     battleTurn: (battleId: string, version: number, attackIndex: number) => request<Battle>(`/battle/${encodeURIComponent(battleId)}/turn`, {
         method: 'POST', body: JSON.stringify({ version, attack_index: attackIndex }),
+    }, true),
+    switchGrumpi: (battleId: string, version: number, targetIndex: number) => request<Battle>(`/battle/${encodeURIComponent(battleId)}/turn`, {
+        method: 'POST', body: JSON.stringify({ version, action: 'switch', target_index: targetIndex }),
     }, true),
     getLeaderboard: () => request<LeaderboardEntry[]>('/leaderboard'),
     updateFavorite: (studentId: string, grumpi_id: number) => request<{ status: 'updated'; favorite_id: number }>('/user/favorite', {

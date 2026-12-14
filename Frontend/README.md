@@ -59,6 +59,8 @@ Se accede con el código de alumno, respetando mayúsculas y minúsculas, y un P
 
 El perfil y los pasos web utilizan el perfil autenticado de GrumpiApp. Los pasos web pendientes se guardan por alumno; los pasos antiguos sin identificar no se asignan automáticamente. El combate usa las cartas reales de GrumpiApp y los endpoints `/battle/` del backend; necesita al menos tres Grumpis y se puede recuperar recargando la página de la arena. La biblioteca y los sobres siguen temporalmente deshabilitados. La clasificación existente solo contiene cuentas antiguas y también está deshabilitada para evitar confusiones.
 
+En la arena, los orbes permiten cambiar de Grumpi: el cambio voluntario consume el turno y, si el activo ha sido derrotado, el cambio es obligatorio y gratuito. Este flujo requiere desplegar el backend actualizado antes que el frontend. Las imágenes locales de `src/assets/grumpis/general/` deben incluirse en el despliegue; Vite las incorpora al build y las cartas sin imagen disponible muestran un marcador.
+
 Con Node.js 24 se pueden ejecutar las pruebas de sesión desde `Frontend/` mediante `node --test tests\session.test.mjs`.
 
 ---

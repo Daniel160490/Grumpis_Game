@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, JsonValue, StrictInt
+from pydantic import BaseModel, Field, JsonValue, StrictInt, model_validator
 from typing import List, Optional
 from datetime import datetime
 from typing import Literal
@@ -81,13 +81,25 @@ class BattleStartRequest(StudentRequest):
 class BattleTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(strict=True, ge=0)
-    attack_index: int = Field(strict=True, ge=0)
+    action: Literal["attack", "switch"] = "attack"
+    attack_index: Optional[int] = Field(default=None, strict=True, ge=0)
+    target_index: Optional[int] = Field(default=None, strict=True, ge=0)
+
+    @model_validator(mode="after")
+    def validate_action(self):
+        if self.action == "attack" and (self.attack_index is None or self.target_index is not None):
+            raise ValueError("Se requiere attack_index para atacar")
+        if self.action == "switch" and (self.target_index is None or self.attack_index is not None):
+            raise ValueError("Se requiere target_index para cambiar")
+        return self
 
 
 class BattleAttackOut(BaseModel):
     nombre: str
     tipo: str
     damage: int
+    dano: int
+    efecto: str
 
 
 class BattleFighterOut(BaseModel):
@@ -96,6 +108,7 @@ class BattleFighterOut(BaseModel):
     tipo: str
     clase: str
     img_general: Optional[str]
+    image_url: Optional[str]
     ps: int
     hp: int
     ataques: list[BattleAttackOut]
@@ -105,6 +118,13 @@ class BattleEventOut(BaseModel):
     side: Literal["player", "opponent"]
     attack: str
     damage: int
+    detail: str = ""
+    kind: Literal["attack", "burn", "paralysis", "switch"] = "attack"
+    target: Optional[Literal["player", "opponent"]] = None
+    effectiveness: Literal["neutral", "super_effective", "not_very_effective"] = "neutral"
+    critical: bool = False
+    actor_index: Optional[int] = None
+    target_index: Optional[int] = None
 
 
 class BattleOut(BaseModel):
@@ -116,6 +136,7 @@ class BattleOut(BaseModel):
     player_active: int
     opponent_active: int
     last_turn: list[BattleEventOut]
+    requires_switch: bool
 
 # Lo que el usuario ENVÍA para registrarse o loguearse
 class UserBase(BaseModel):

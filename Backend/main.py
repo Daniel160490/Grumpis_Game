@@ -181,4 +181,4 @@ def get_battle(battle_id: str, authenticated_id: int = Depends(game_auth.current
 
 @app.post("/battle/{battle_id}/turn", response_model=schemas.BattleOut)
 def battle_turn(battle_id: str, data: schemas.BattleTurnRequest, authenticated_id: int = Depends(game_auth.current_student_id), db: Session = Depends(get_db)):
-    return battle.turn(db, authenticated_id, battle_id, data.version, data.attack_index)
+    return battle.turn(db, authenticated_id, battle_id, data.version, data.action, data.attack_index, data.target_index)

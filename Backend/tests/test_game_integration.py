@@ -75,7 +75,7 @@ class GameIntegrationTests(unittest.TestCase):
                 {"id": 2, "nombre": "Alumno B", "access_code": "code-b"},
             ])
             connection.execute(fixture_grumpis.insert(), [
-                {"id": 42, "n_grumpidex": "001", "nombre": "Prueba", "ps": 50, "clase": "basico", "ataques": [{"nombre": "Ataque", "efecto": "10 daño"}], "tipo": "agua", "img_general": "imagen.png"},
+                {"id": 42, "n_grumpidex": "001", "nombre": "Prueba", "ps": 50, "clase": "basico", "ataques": [{"nombre": "Ataque", "efecto": "10 daño"}, {"nombre": "Curar", "dano": 0, "efecto": "cura 10"}], "tipo": "agua", "img_general": "assets/imagen.png"},
                 {"id": 7, "n_grumpidex": "E1", "nombre": "Extra", "ps": 70, "clase": "basico", "ataques": [], "tipo": "fuego", "img_general": None},
                 {"id": 77, "n_grumpidex": "002", "nombre": "Segundo", "ps": 60, "clase": "basico", "ataques": [], "tipo": "agua", "img_general": None},
             ])
@@ -112,8 +112,8 @@ class GameIntegrationTests(unittest.TestCase):
         data = response.json()
         self.assertEqual((data["student_id"], data["unlocked_grumpis"], data["level"]), (1, [42], 1))
         card = data["grumpis"][0]
-        self.assertEqual((card["id"], card["nombre"], card["ps"], card["PS"], card["img_general"], card["tipo"]), (42, "Prueba", 50, 50, "imagen.png", "agua"))
-        self.assertEqual(card["ataques"], [{"nombre": "Ataque", "efecto": "10 daño"}])
+        self.assertEqual((card["id"], card["nombre"], card["ps"], card["PS"], card["img_general"], card["tipo"]), (42, "Prueba", 50, 50, "assets/imagen.png", "agua"))
+        self.assertEqual(card["ataques"], [{"nombre": "Ataque", "efecto": "10 daño"}, {"nombre": "Curar", "dano": 0, "efecto": "cura 10"}])
         self.assertNotIn("pin_hash", data)
         self.assertEqual(data["token_type"], "Bearer")
         with self.sessions() as session:
@@ -324,7 +324,9 @@ class GameIntegrationTests(unittest.TestCase):
         self.assertEqual(started.status_code, 200)
         state = started.json()
         battle_id = state["battle_id"]
-        self.assertEqual(state["player"][1]["ataques"][0]["damage"], 10)
+        self.assertEqual((state["player"][0]["img_general"], state["player"][0]["image_url"]), ("/assets/imagen.png", "/assets/imagen.png"))
+        self.assertEqual([a["damage"] for a in state["player"][1]["ataques"]], [7, 14])
+        self.assertEqual(state["player"][0]["ataques"][1], {"nombre": "Curar", "tipo": "agua", "damage": 0, "dano": 0, "efecto": "cura 10"})
         other_headers = {"Authorization": f"Bearer {self.setup_player('code-b').json()['access_token']}"}
         self.assertEqual(self.client.get(f"/battle/{battle_id}", headers=other_headers).status_code, 404)
         self.assertEqual(self.client.post(f"/battle/{battle_id}/turn", json={"version": 0, "attack_index": 99}, headers=headers).status_code, 400)
@@ -343,6 +345,7 @@ class GameIntegrationTests(unittest.TestCase):
                 self.assertEqual(self.client.get(f"/battle/{battle_id}", headers=headers).json()["version"], version)
             result = self.client.post(f"/battle/{battle_id}/turn", json={"version": version, "attack_index": 0}, headers=headers)
             self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["player"][0]["image_url"], "/assets/imagen.png")
             self.assertEqual(result.json()["version"], version + 1)
             self.assertEqual(self.client.post(f"/battle/{battle_id}/turn", json={"version": version, "attack_index": 0}, headers=headers).status_code, 409)
         self.assertEqual(result.json()["status"], "win")
@@ -367,27 +370,172 @@ class GameIntegrationTests(unittest.TestCase):
                 player["hp"] = 1
             battle.state = state
             session.commit()
-        for version in range(3):
+        version = 0
+        for index in range(3):
             result = self.client.post(f"/battle/{battle_id}/turn", json={"version": version, "attack_index": 0}, headers=headers)
             self.assertEqual(result.status_code, 200)
+            version += 1
+            if index < 2:
+                self.assertTrue(result.json()["requires_switch"])
+                switched = self.client.post(f"/battle/{battle_id}/turn", json={"version": version, "action": "switch", "target_index": index + 1}, headers=headers)
+                self.assertEqual(switched.status_code, 200)
+                self.assertEqual(len(switched.json()["last_turn"]), 1)
+                version += 1
         self.assertEqual(result.json()["status"], "loss")
-        self.assertEqual(self.client.post(f"/battle/{battle_id}/turn", json={"version": 3, "attack_index": 0}, headers=headers).status_code, 409)
+        self.assertEqual(self.client.post(f"/battle/{battle_id}/turn", json={"version": version, "attack_index": 0}, headers=headers).status_code, 409)
         profile = self.client.get("/user/collection/1", headers=headers).json()
         self.assertEqual((profile["battles_won"], profile["battles_lost"], profile["xp"], profile["level"]), (0, 1, 10, 2))
 
     def test_attack_parsing_and_type_advantages(self):
         from services.battle import damage, parse_attacks
 
-        self.assertEqual(parse_attacks(None, "Agua")[0]["damage"], 10)
-        self.assertEqual(parse_attacks("[]", "Agua")[0]["damage"], 10)
-        attacks = parse_attacks('[{"nombre":"Llama","efecto":"20 daño","tipo":"Fuego"}]', "Normal")
+        self.assertEqual([item["damage"] for item in parse_attacks(None, "Agua", 50)], [5, 10])
+        self.assertEqual(len(parse_attacks("[]", "Agua", 50)), 2)
+        attacks = parse_attacks('[{"nombre":"Llama","efecto":"20 daño","tipo":"Fuego"},{"nombre":"Otro","dano":10}]', "Normal", 50)
         self.assertEqual(damage(attacks[0], {"tipo": "Vida"}), 30)
         self.assertEqual(damage(attacks[0], {"tipo": "Agua"}), 10)
         self.assertEqual(damage(attacks[0], {"tipo": "Normal"}), 20)
         self.assertEqual(damage({"tipo": "Luz", "damage": 10}, {"tipo": "Oscuridad"}), 15)
-        for malformed in ("not json", "{}", '[{"nombre":"Ataque","efecto":"cura 10"}]'):
+        text = "Llama | 20 | Fuego | quema\nAgua | 5 | Agua | cura 10"
+        self.assertEqual(parse_attacks(text, "Normal", 50)[1]["efecto"], "cura 10")
+        for malformed in ("not json", "{}", '[{"nombre":"Ataque","efecto":"cura 10"}]', '[{"nombre":"A","efecto":"cura todo"},{"nombre":"B","dano":1}]'):
             with self.assertRaises(HTTPException):
-                parse_attacks(malformed, "Agua")
+                parse_attacks(malformed, "Agua", 50)
+
+    def test_battle_effects_and_legacy_snapshot(self):
+        from services.battle import strike, upgrade_state
+
+        def attack(name, effect, amount=10):
+            return {"nombre": name, "tipo": "Normal", "damage": amount, "efecto": effect}
+        def card(hp, attacks):
+            return {"hp": hp, "ps": 50, "tipo": "Normal", "img_general": "assets/a.png", "ataques": attacks}
+        state = {"player": [card(20, [attack("Absorber", "robo de vida + cura 5 + bonificación elemental x2")])],
+                 "opponent": [card(50, [attack("Fuego", "quema")])],
+                 "player_active": 0, "opponent_active": 0, "last_turn": []}
+        state = upgrade_state(state)
+        self.assertEqual(state["player"][0]["image_url"], "/assets/a.png")
+        self.assertEqual(state["player"][0]["ataques"][0]["dano"], 10)
+        strike(state, "player", "opponent", 0)
+        self.assertEqual((state["player"][0]["hp"], state["opponent"][0]["hp"]), (35, 30))
+        self.assertIn("Robo de vida", state["last_turn"][-1]["detail"])
+        strike(state, "opponent", "player", 0)
+        self.assertIn("quemadura", state["last_turn"][-1]["detail"])
+        state["player"][0]["ataques"][0] = attack("Paralizar", "paraliza al objetivo")
+        strike(state, "player", "opponent", 0)
+        self.assertEqual(state["player"][0]["hp"], 10)
+        self.assertIn("Quemadura", state["last_turn"][-2]["detail"])
+        strike(state, "opponent", "player", 0)
+        self.assertIn("parálisis", state["last_turn"][-1]["detail"])
+        strike(state, "player", "opponent", 0)
+        self.assertEqual(state["player_active"], 0)
+        self.assertEqual(state["last_turn"][-1]["damage"], 10)
+
+    def test_burn_expires_and_healing_is_capped(self):
+        from services.battle import strike
+        player = {"hp": 49, "ps": 50, "tipo": "Normal", "ataques": [
+            {"nombre": "Curar", "tipo": "Normal", "damage": 0, "efecto": "cura 30"},
+        ]}
+        opponent = {"hp": 100, "ps": 100, "tipo": "Normal", "effects": {"burn_turns": 3}, "ataques": [
+            {"nombre": "Golpe", "tipo": "Normal", "damage": 1, "efecto": ""},
+        ]}
+        state = {"player": [player], "opponent": [opponent], "player_active": 0, "opponent_active": 0, "last_turn": []}
+        strike(state, "player", "opponent", 0)
+        self.assertEqual(player["hp"], 50)
+        self.assertIn("recupera 1 PS", state["last_turn"][-1]["detail"])
+        for _ in range(4):
+            strike(state, "opponent", "player", 0)
+        self.assertEqual(opponent["hp"], 55)
+        self.assertEqual(opponent["effects"]["burn_turns"], 0)
+        self.assertEqual(len([event for event in state["last_turn"] if event["attack"] == "Quemadura"]), 3)
+
+    def test_switch_turn_cost_validation_and_effectiveness(self):
+        from models.battle import GameBattle
+        headers = {"Authorization": f"Bearer {self.setup_player().json()['access_token']}"}
+        with self.sessions() as session:
+            session.execute(fixture_collection.insert(), [{"student_id": 1, "grumpi_id": 7}, {"student_id": 1, "grumpi_id": 77}])
+            session.commit()
+        state = self.client.post("/battle/start", json={"student_id": 1, "grumpi_ids": [42, 7, 77]}, headers=headers).json()
+        battle_id = state["battle_id"]
+        endpoint = f"/battle/{battle_id}/turn"
+        for target in (0, 3):
+            self.assertEqual(self.client.post(endpoint, json={"version": 0, "action": "switch", "target_index": target}, headers=headers).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, json={"version": 0, "action": "switch", "target_index": 1, "attack_index": 0}, headers=headers).status_code, 422)
+        switched = self.client.post(endpoint, json={"version": 0, "action": "switch", "target_index": 1}, headers=headers)
+        self.assertEqual(switched.status_code, 200)
+        self.assertEqual(switched.json()["player_active"], 1)
+        self.assertEqual([event["kind"] for event in switched.json()["last_turn"]], ["switch", "attack"])
+        self.assertLess(switched.json()["player"][1]["hp"], state["player"][1]["hp"])
+        self.assertEqual(self.client.post(endpoint, json={"version": 0, "action": "switch", "target_index": 2}, headers=headers).status_code, 409)
+        with self.sessions() as session:
+            battle = session.get(GameBattle, battle_id)
+            snapshot = copy.deepcopy(battle.state)
+            snapshot["player"][1]["hp"] = 0
+            snapshot["opponent"][snapshot["opponent_active"]]["tipo"] = "Vida"
+            battle.state = snapshot
+            session.commit()
+        self.assertEqual(self.client.post(endpoint, json={"version": 1, "attack_index": 0}, headers=headers).status_code, 409)
+        self.assertEqual(self.client.post(endpoint, json={"version": 1, "action": "switch", "target_index": 1}, headers=headers).status_code, 400)
+        forced = self.client.post(endpoint, json={"version": 1, "action": "switch", "target_index": 2}, headers=headers)
+        self.assertEqual(forced.status_code, 200)
+        self.assertFalse(forced.json()["requires_switch"])
+        self.assertEqual(len(forced.json()["last_turn"]), 1)
+        with self.sessions() as session:
+            battle = session.get(GameBattle, battle_id)
+            snapshot = copy.deepcopy(battle.state)
+            snapshot["player"][2]["ataques"][0]["tipo"] = "Fuego"
+            battle.state = snapshot
+            session.commit()
+        attack = self.client.post(endpoint, json={"version": 2, "attack_index": 0}, headers=headers)
+        self.assertEqual(attack.status_code, 200)
+        event = attack.json()["last_turn"][0]
+        self.assertEqual((event["target"], event["effectiveness"], event["critical"]), ("opponent", "super_effective", False))
+
+    def test_unsupported_effect_does_not_consume_turn(self):
+        from models.battle import GameBattle
+        headers = {"Authorization": f"Bearer {self.setup_player().json()['access_token']}"}
+        with self.sessions() as session:
+            session.execute(fixture_collection.insert(), [{"student_id": 1, "grumpi_id": 7}, {"student_id": 1, "grumpi_id": 77}])
+            session.commit()
+        state = self.client.post("/battle/start", json={"student_id": 1, "grumpi_ids": [42, 7, 77]}, headers=headers).json()
+        with self.sessions() as session:
+            battle = session.get(GameBattle, state["battle_id"])
+            snapshot = copy.deepcopy(battle.state)
+            snapshot["player"][0]["ataques"][0]["efecto"] = "efecto desconocido"
+            battle.state = snapshot
+            session.commit()
+        result = self.client.post(f"/battle/{state['battle_id']}/turn", json={"version": 0, "attack_index": 0}, headers=headers)
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(self.client.get(f"/battle/{state['battle_id']}", headers=headers).json()["version"], 0)
+
+    def test_attack_effects_through_persisted_turns(self):
+        from models.battle import GameBattle
+        headers = {"Authorization": f"Bearer {self.setup_player().json()['access_token']}"}
+        with self.sessions() as session:
+            session.execute(fixture_collection.insert(), [{"student_id": 1, "grumpi_id": 7}, {"student_id": 1, "grumpi_id": 77}])
+            session.execute(update(fixture_grumpis).where(fixture_grumpis.c.id == 42).values(ataques=[
+                {"nombre": "Rayo", "dano": 10, "tipo": "Rayo", "efecto": "paraliza al objetivo"},
+                {"nombre": "Curación", "dano": 0, "tipo": "Agua", "efecto": "cura 10"},
+            ]))
+            session.commit()
+        response = self.client.post("/battle/start", json={"student_id": 1, "grumpi_ids": [42, 7, 77]}, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        battle_id = response.json()["battle_id"]
+        with self.sessions() as session:
+            battle = session.get(GameBattle, battle_id)
+            snapshot = copy.deepcopy(battle.state)
+            snapshot["player"][0]["hp"] = 25
+            battle.state = snapshot
+            session.commit()
+        first = self.client.post(f"/battle/{battle_id}/turn", json={"version": 0, "attack_index": 0}, headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["player"][0]["hp"], 25)
+        self.assertIn("parálisis", first.json()["last_turn"][1]["detail"])
+        restored = self.client.get(f"/battle/{battle_id}", headers=headers)
+        self.assertEqual(restored.json(), first.json())
+        second = self.client.post(f"/battle/{battle_id}/turn", json={"version": 1, "attack_index": 1}, headers=headers)
+        self.assertEqual(second.status_code, 200)
+        self.assertIn("recupera 10 PS", second.json()["last_turn"][0]["detail"])
+        self.assertEqual(second.json()["player"][0]["ataques"][1]["dano"], 0)
 
     def test_database_errors_log_trace_without_parameters(self):
         error = OperationalError("SELECT :code", {"code": "private-code"}, RuntimeError("private-code"))

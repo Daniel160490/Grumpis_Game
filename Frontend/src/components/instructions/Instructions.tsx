@@ -12,7 +12,7 @@ const Instructions: React.FC = () => {
             { title: "📈 Niveles", desc: "Cada 1000 XP subes de nivel. Los niveles altos desbloquearán cartas más raras en el futuro." }
         ],
         game: [
-            { title: "⚔️ Sistema de Turnos", desc: "Elige tres Grumpis de tu colección. Atacas primero y después responde el rival; al derrotar a un Grumpi entra el siguiente." },
+            { title: "⚔️ Sistema de Turnos", desc: "Elige tres Grumpis de tu colección. Atacas primero y después responde el rival. Puedes cambiar de Grumpi gastando tu turno; si es derrotado, el cambio es obligatorio y gratuito." },
             { title: "🔥 Ventajas de tipo", desc: "Fuego supera a Vida, Vida a Tierra, Tierra a Rayo, Rayo a Agua y Agua a Fuego. Luz y Oscuridad tienen ventaja mutua." },
             { title: "🏆 Recompensas", desc: "Al terminar, el servidor registra la experiencia y el resultado en tu perfil." }
         ]
